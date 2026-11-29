@@ -1,4 +1,4 @@
-# Antigravity Bridge
+# Antigravity Gemini Agent for VS Code & Copilot
 
 [![Visual Studio Marketplace](https://img.shields.io/visual-studio-marketplace/v/MusingZone.antigravity-vscode-bridge?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
 [![Installs](https://img.shields.io/visual-studio-marketplace/i/MusingZone.antigravity-vscode-bridge)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
@@ -6,7 +6,7 @@
 
 [English](README.md) · **简体中文**
 
-**Google Antigravity CLI 的 VS Code 集成扩展。** 在 Copilot Chat、Copilot CLI 或命令面板里把任务交给 Gemini 智能体，实时看它干活，每处改动都先审阅、再决定留不留。
+**把 Google Antigravity CLI 的 Gemini 智能体接入 VS Code 工作流。** 在 Copilot Chat、Copilot CLI 或命令面板里委派任务，实时查看进度并审阅改动。这是任务委派集成，不是 Copilot 的 Gemini 模型提供程序。
 
 <p align="center">
   <img src="docs/images/live-progress-running-zh.png" alt="实时进度面板：运行中的任务，包含计划、读写文件、测试命令和已用时间" width="680">
@@ -20,7 +20,7 @@
 
 ## 快速上手
 
-1. 在扩展视图搜索 **Antigravity Bridge** 安装，或执行 `code --install-extension MusingZone.antigravity-vscode-bridge`。
+1. 在扩展视图搜索 **Antigravity Gemini Agent for VS Code & Copilot** 安装，或执行 `code --install-extension MusingZone.antigravity-vscode-bridge`。
 2. 安装 [Google Antigravity CLI](https://antigravity.google)（`agy`）并登录，然后运行 **Antigravity: 检查环境（Doctor）**。
 3. 在聊天中输入 `/gemini <任务>`，或运行 **Antigravity: 使用 Antigravity CLI 运行任务…**。
 
@@ -140,9 +140,10 @@ Agents 窗口和 Copilot CLI 不加载第三方扩展，所以需要先导出一
 
 ## 须知
 
+- **桌面平台**：发布的通用 VSIX 适用于 Windows、macOS 和 Linux；CI 在三者上编译、测试和打包。执行任务还需要安装兼容且已登录的 `agy`。纯浏览器版 VS Code 不支持此扩展。
 - **仅限受信任的本地文件夹**：受限模式和虚拟工作区中不启用。
 - **注重隐私**：扩展本身不发网络请求、不收集遥测；只有你启动任务时，`agy` 才会与 Google 通信。详见 [SECURITY.md](SECURITY.md)。
-- **界面中的取消运行目前仅支持 Windows**：取消前要先确认进程确实属于该任务。macOS 和 Linux 上其余功能均正常。
+- **界面中的取消运行目前仅支持 Windows**：进程归属验证目前只在 Windows 上实现。
 - **界面语言**：英文和简体中文，跟随 VS Code 显示语言。
 
 ## 其他安装方式

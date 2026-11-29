@@ -3,6 +3,12 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-11-29
+
+### Changed
+- Clarified the Marketplace name and introduction to describe Antigravity's Gemini agent integration with VS Code and Copilot. The extension ID and settings are unchanged.
+- Refined the Marketplace and activity-bar icons, and documented desktop platform support and the Windows-only cancellation limitation.
+
 ## [0.4.0] - 2026-11-29
 
 First release on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge). Install it from the Extensions view; VS Code keeps it up to date.

@@ -2,8 +2,7 @@
   <!-- levitating orb and its shadow -->
   <circle cx="12" cy="4.5" r="3" fill="currentColor" stroke="none"/>
   <path d="M10 9.5H14" stroke-opacity="0.45"/>
-  <!-- code brackets joined by a bridge deck and a low arch -->
+  <!-- code brackets surrounding a floating arch -->
   <path d="M4.25 13L1.5 16.5L4.25 20M19.75 13L22.5 16.5L19.75 20"/>
-  <path d="M3.5 18H20.5"/>
-  <path d="M5 18C8 17.25 9 15 12 15C15 15 16 17.25 19 18"/>
+  <path d="M5 18C8 17.25 9 13.5 12 13.5C15 13.5 16 17.25 19 18"/>
 </svg>

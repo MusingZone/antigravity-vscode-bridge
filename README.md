@@ -1,4 +1,4 @@
-# Antigravity Bridge
+# Antigravity Gemini Agent for VS Code & Copilot
 
 [![Visual Studio Marketplace](https://img.shields.io/visual-studio-marketplace/v/MusingZone.antigravity-vscode-bridge?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
 [![Installs](https://img.shields.io/visual-studio-marketplace/i/MusingZone.antigravity-vscode-bridge)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
@@ -6,7 +6,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Google Antigravity CLI integration for VS Code.** Hand tasks to the Gemini agent from Copilot Chat, Copilot CLI or the Command Palette, watch them run live, and review every file change before you keep it.
+**Bring the Google Antigravity CLI's Gemini agent into your VS Code workflow.** Delegate from Copilot Chat, Copilot CLI or the Command Palette, watch tasks run live, and review their changes. This is a task-delegation integration, not a Gemini model provider for Copilot.
 
 <p align="center">
   <img src="docs/images/live-progress-running.png" alt="Live Progress panel showing a running task: plan, file reads and edits, a test command and elapsed time" width="680">
@@ -20,7 +20,7 @@
 
 ## Quick start
 
-1. Install **Antigravity Bridge** from the Extensions view, or run `code --install-extension MusingZone.antigravity-vscode-bridge`.
+1. Install **Antigravity Gemini Agent for VS Code & Copilot** from the Extensions view, or run `code --install-extension MusingZone.antigravity-vscode-bridge`.
 2. Install [Google Antigravity CLI](https://antigravity.google) (`agy`) and sign in. Then run **Antigravity: Check Setup (Doctor)**.
 3. Type `/gemini <task>` in Chat, or run **Antigravity: Run Task with Antigravity CLI…**.
 
@@ -140,9 +140,10 @@ All commands start with **Antigravity:** in the Command Palette. The ones you'll
 
 ## Good to know
 
+- **Desktop platforms:** one universal VSIX is published for Windows, macOS and Linux; CI compiles, tests and packages on all three. Task execution also requires a compatible, signed-in `agy` installation. This extension does not run in browser-only VS Code.
 - **Trusted local folders only.** The extension is disabled in Restricted Mode and virtual workspaces.
 - **Private by design.** The extension itself sends no network requests and no telemetry; only `agy` talks to Google when you start a task. See [SECURITY.md](SECURITY.md).
-- **Cancel Run is Windows-only in the UI**, because it first verifies that the process still belongs to the run. On macOS and Linux everything else works.
+- **Cancel Run is Windows-only in the UI**, because process ownership verification is currently implemented only on Windows.
 - **Languages:** English and Simplified Chinese, following your VS Code display language.
 
 ## Other ways to install
