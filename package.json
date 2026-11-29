@@ -2,7 +2,7 @@
   "name": "antigravity-bridge",
   "displayName": "Antigravity Bridge",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "local",
   "private": true,
   "license": "MIT",
@@ -46,6 +46,11 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "chatSkills": [
+      {
+        "path": "./skills/gemini/SKILL.md"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -176,6 +181,24 @@
         "title": "%command.cancelRun%",
         "category": "%command.category%",
         "icon": "$(stop-circle)"
+      },
+      {
+        "command": "antigravity.runTask",
+        "title": "%command.runTask%",
+        "category": "%command.category%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "antigravity.checkSetup",
+        "title": "%command.checkSetup%",
+        "category": "%command.category%",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "antigravity.exportSkill",
+        "title": "%command.exportSkill%",
+        "category": "%command.category%",
+        "icon": "$(export)"
       }
     ],
     "menus": {
@@ -252,6 +275,11 @@
       ],
       "view/title": [
         {
+          "command": "antigravity.runTask",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@0"
+        },
+        {
           "command": "antigravity.showLiveProgress",
           "when": "view == antigravity.runsView",
           "group": "navigation@1"
@@ -270,6 +298,16 @@
           "command": "antigravity.refreshRuns",
           "when": "view == antigravity.runsView",
           "group": "navigation@4"
+        },
+        {
+          "command": "antigravity.checkSetup",
+          "when": "view == antigravity.runsView",
+          "group": "1_setup@1"
+        },
+        {
+          "command": "antigravity.exportSkill",
+          "when": "view == antigravity.runsView",
+          "group": "1_setup@2"
         }
       ],
       "view/item/context": [
@@ -345,6 +383,18 @@
           "scope": "application",
           "description": "%config.legacyLiveProgress.autoOpen%",
           "deprecationMessage": "%config.legacyLiveProgress.autoOpen.deprecation%"
+        },
+        "antigravityBridge.cliPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.cliPath%"
+        },
+        "antigravityBridge.defaultModel": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "%config.defaultModel%"
         },
         "antigravityBridge.runnerScriptPath": {
           "type": "string",

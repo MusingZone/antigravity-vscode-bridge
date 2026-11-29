@@ -729,28 +729,65 @@ export function detectLiveChanges(manifest: BaselineManifest): ChangesDoc {
   };
 }
 
-export function resolveBaselineFileOnDisk(runDir: string, relPosixPath: string, explicitBaselineRel?: string | null): string | null {
-  const cleanRel = relPosixPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!cleanRel || cleanRel.includes('..')) {
+function normalizeSafeRelSegments(raw: string): string[] | null {
+  const cleaned = raw.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('\0')) {
     return null;
   }
-  const candidates: string[] = [];
-  if (explicitBaselineRel) {
-    const cleanExp = explicitBaselineRel.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!cleanExp.includes('..')) {
-      candidates.push(path.join(runDir, ...cleanExp.split('/')));
-    }
+  const parts = cleaned.split('/');
+  if (parts.some(seg => !seg || seg === '.' || seg === '..')) {
+    return null;
   }
-  candidates.push(path.join(runDir, 'baseline', ...cleanRel.split('/')));
-  candidates.push(path.join(runDir, '_baseline_stage', ...cleanRel.split('/')));
+  return parts;
+}
 
-  for (const cand of candidates) {
+function isRegularNonSymlinkInsideRoot(rootDir: string, relSegments: string[]): string | null {
+  const rootRes = path.resolve(rootDir);
+  let cur = rootRes;
+  for (let i = 0; i < relSegments.length; i++) {
+    cur = path.join(cur, relSegments[i]);
+    const relCheck = path.relative(rootRes, cur);
+    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+      return null;
+    }
     try {
-      if (fs.statSync(cand).isFile()) {
-        return cand;
+      const lst = fs.lstatSync(cur);
+      if (lst.isSymbolicLink()) {
+        return null;
+      }
+      const isLast = i === relSegments.length - 1;
+      if (isLast) {
+        return lst.isFile() ? cur : null;
+      }
+      if (!lst.isDirectory()) {
+        return null;
       }
     } catch {
-      // Try next
+      return null;
+    }
+  }
+  return null;
+}
+
+export function resolveBaselineFileOnDisk(runDir: string, relPosixPath: string, explicitBaselineRel?: string | null): string | null {
+  const relSegments = normalizeSafeRelSegments(relPosixPath);
+  if (!relSegments) {
+    return null;
+  }
+  const candidateSegmentsList: string[][] = [];
+  if (explicitBaselineRel) {
+    const expSegments = normalizeSafeRelSegments(explicitBaselineRel);
+    if (expSegments) {
+      candidateSegmentsList.push(expSegments);
+    }
+  }
+  candidateSegmentsList.push(['baseline', ...relSegments]);
+  candidateSegmentsList.push(['_baseline_stage', ...relSegments]);
+
+  for (const segs of candidateSegmentsList) {
+    const resolved = isRegularNonSymlinkInsideRoot(runDir, segs);
+    if (resolved) {
+      return resolved;
     }
   }
   return null;

@@ -9,8 +9,8 @@ Requirements:
 
 - Windows, macOS, or Linux (Windows recommended for testing `Win32_Process` cancellation verification).
 - Node.js 22 LTS or newer.
-- VS Code 1.100.0 or newer (for interactive Extension Development Host testing).
-- Python 3.10+ (used by the unit test suite's revert CLI integration check).
+- VS Code 1.100.0 or newer (1.109.0+ for `/gemini` Agent Skill discovery).
+- Python 3.10+ *(optional — only needed if testing a custom Python `runnerScriptPath`; built-in SHA-256 Undo and `npm test` run in pure Node.js)*.
 
 ```bash
 git clone https://github.com/MusingZone/antigravity-vscode-bridge.git

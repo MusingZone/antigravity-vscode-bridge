@@ -864,7 +864,10 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
       if (this.disposed) {
         return;
       }
-      const ver = verifyRunProcessIdentity(run.runDir, procs);
+      const configuredRunnerScriptPath = vscode.workspace
+        .getConfiguration('antigravityBridge')
+        .get<string>('runnerScriptPath', '');
+      const ver = verifyRunProcessIdentity(run.runDir, procs, { configuredRunnerScriptPath });
       this.verifiedCancelCache.set(run.runId, {
         pidKey,
         canCancel: ver.verifiable,
@@ -917,7 +920,10 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
     // Re-verify process ownership live right before terminating
     const pids = [run.pid ?? 0, run.childPid ?? 0].filter(p => p > 0);
     const procs = await queryWindowsProcessesByPid(pids);
-    const ver = verifyRunProcessIdentity(run.runDir, procs);
+    const configuredRunnerScriptPath = vscode.workspace
+      .getConfiguration('antigravityBridge')
+      .get<string>('runnerScriptPath', '');
+    const ver = verifyRunProcessIdentity(run.runDir, procs, { configuredRunnerScriptPath });
     if (!ver.verifiable || !ver.targetPid) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t('Cannot safely cancel {0}: {1}', run.runId, ver.reason),

@@ -1,8 +1,8 @@
 # Run Directory Protocol Specification
 
-**Antigravity Bridge (`local.antigravity-bridge`)** does not spawn or bundle an AI CLI runner itself. Instead, it watches a local directory of structured per-run folders produced by an external wrapper script (such as `agy_run.py`) or any compatible CLI runner.
+**Antigravity Bridge (`local.antigravity-bridge`)** monitors a local directory of structured per-run folders produced by its bundled portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) or any external wrapper script implementing this specification.
 
-This specification documents the exact filesystem contract implemented in `src/core/paths.ts`, `src/core/runParser.ts`, `src/core/workspaceOwnership.ts`, `src/core/liveProgressModel.ts`, `src/core/notificationPolicy.ts`, `src/core/notificationDedupe.ts`, `src/core/snapshot.ts`, and `src/core/revertRunner.ts` so any custom wrapper can integrate cleanly.
+This specification documents the exact filesystem contract implemented in `src/core/paths.ts`, `src/core/runParser.ts`, `src/core/workspaceOwnership.ts`, `src/core/liveProgressModel.ts`, `src/core/notificationPolicy.ts`, `src/core/notificationDedupe.ts`, `src/core/snapshot.ts`, `src/core/builtInRevert.ts`, and `src/core/revertRunner.ts` so any custom wrapper can integrate cleanly.
 
 ---
 
@@ -10,7 +10,10 @@ This specification documents the exact filesystem contract implemented in `src/c
 
 1. **Primary runs directory**:
    - Configured via `antigravityBridge.runsDir` (supports `%ENV_VAR%` and leading `~` expansion).
-   - When empty (default), resolves to `%LOCALAPPDATA%\agy-run\runs` on Windows (or `~/AppData/Local/agy-run/runs` fallback when `LOCALAPPDATA` is unset).
+   - When empty (default), resolves to the platform-native state folder:
+     - **Windows:** `%LOCALAPPDATA%\agy-run\runs` (fallback `~/AppData/Local/agy-run/runs`)
+     - **macOS:** `~/Library/Application Support/agy-run/runs`
+     - **Linux:** `${XDG_STATE_HOME:-~/.local/state}/agy-run/runs`
 2. **Legacy ACP storage directory** *(optional)*:
    - `<context.globalStorageUri.fsPath>/acp-runs`, watched automatically only if the folder exists on disk.
 
@@ -263,8 +266,11 @@ Multiple VS Code windows watch the same `<runs_root>` directory simultaneously. 
 When the user clicks **Cancel Run** (`antigravity.cancelRun`):
 1. On Windows, `queryWindowsProcessesByPid()` queries `Win32_Process` (`ProcessId`, `ParentProcessId`, `Name`, `CommandLine`, `CreationDate`).
 2. `verifyRunProcessIdentity()` enables cancellation **only** if `summary.json` does not exist, `run_meta.json` has no `finished_at`, and either:
-   - `meta.pid` is a live `python` process whose command line contains `agy_run.py` and whose creation time is within `[started_epoch - 60s, started_epoch + 120s]`, **or**
-   - `meta.child_pid` is a live `agy` / `agy.exe` process whose `ParentProcessId === meta.pid` or creation time is `>= started_epoch - 60s`.
+   - `meta.pid` is a live runner process whose creation time is within `[started_epoch - 60s, started_epoch + 120s]` and matches one of:
+     - `node` / `node.exe` running `agy-bridge-runner.mjs`
+     - `python` running `agy_run.py`
+     - `node` or `python` running the basename of an explicitly configured `antigravityBridge.runnerScriptPath`
+   - **or** `meta.child_pid` is a live `agy` / `agy.exe` process whose `ParentProcessId === meta.pid` or creation time is `>= started_epoch - 60s`.
 3. Before stopping the verified process tree, the extension atomically writes `cancel.json` (`tmp` + `rename`):
    ```json
    {
@@ -274,15 +280,17 @@ When the user clicks **Cancel Run** (`antigravity.cancelRun`):
      "source": "vscode-extension"
    }
    ```
-   All open VS Code windows see `cancel.json` and classify the run as `cancelled` (`silent`) rather than `stopped_without_summary`.
+   All open VS Code windows see `cancel.json` and classify the run as `cancelled` (`silent`) rather than `stopped_without_summary`. The bundled runner also polls `cancel.json` every 500 ms for cooperative cancellation.
 
-### 6.2 Verified Revert CLI Contract (`Undo` / `Undo All`)
+### 6.2 Verified Revert Contract (`Undo` / `Undo All`)
 
 **Keep** is purely UI state stored in VS Code `globalState` (`antigravityBridge.acceptedFilesByRun`) and never touches disk files.
-**Undo** invokes the external runner configured in `antigravityBridge.runnerScriptPath`:
+**Undo** executes **built-in pure-Node all-or-nothing SHA-256 verification** (`src/core/builtInRevert.ts`) by default when `antigravityBridge.runnerScriptPath` is empty—no Python or external script is required.
+
+When `antigravityBridge.runnerScriptPath` is explicitly configured to a custom script, Antigravity Bridge invokes:
 
 ```text
-<python> <runner_script> revert <run_dir> [--file <posix_rel_path> ...] --yes --json
+<runtime> <runner_script> revert <run_dir> [--file <posix_rel_path> ...] --yes --json
 ```
 
 Expected UTF-8 JSON on `stdout`:
@@ -299,16 +307,25 @@ Expected UTF-8 JSON on `stdout`:
 }
 ```
 
-If any requested file was modified on disk after the run finished (its current SHA-256 differs from `after_sha256` in `changes.json`, or a deleted file was recreated), the runner **must refuse** to overwrite user edits and return `"status": "refused"` with `refused: [{ "path": "...", "kind": "modified", "reason": "..." }]`.
+If any requested file was modified on disk after the run finished (its current SHA-256 differs from `after_sha256` in `changes.json`, or a deleted file was recreated), the revert **must refuse** to overwrite user edits and return `"status": "refused"` with `refused: [{ "path": "...", "kind": "modified", "reason": "..." }]`.
 
 ---
 
-## 7. Minimal Custom Runner Checklist
+## 7. Bundled Portable Runner & Custom Runner Checklist
 
-To integrate your own script without `agy_run.py`:
+### Bundled Runner (`skills/gemini/scripts/agy-bridge-runner.mjs`)
+
+Antigravity Bridge bundles a zero-dependency cross-platform Node.js ESM runner supporting:
+- `node agy-bridge-runner.mjs doctor [--cli-path <path>] [--runs-dir <dir>] [--json]`
+- `node agy-bridge-runner.mjs run --cwd <dir> (--brief <text> | --brief-file <file>) [--origin-workspace <dir>] [--mode <plan|accept-edits|auto>] [--model <slug>] [--effort <lvl>] [--sandbox] [--scratch] [--json]`
+- `node agy-bridge-runner.mjs revert <run_dir> [--file <posix_rel>]... --yes [--json]`
+
+### Minimal Custom Runner Checklist
+
+To integrate your own script:
 
 1. Create `<runs_dir>/<run_id>/` and write `brief.md` + `run_meta.json` (`pid`, `cwd`, `origin_cwd`, `started_epoch`, `status: "running"`).
-2. *(Optional, for live in-progress diffs)* Copy workspace files into `_baseline_stage/<rel_path>` before launching the agent.
+2. *(Optional, for live in-progress diffs)* Copy workspace files into `_baseline_stage/<rel_path>` (and optional `_baseline_manifest.json`) before launching the agent.
 3. Stream newline-terminated JSON events (`start`, `thought`, `tool`, `file_write`, `cmd_start`, `cmd_done`, `heartbeat`, `done`) to `progress.jsonl`.
 4. On completion, write `response.md`, move modified/deleted pre-images into `baseline/<rel_path>`, write `changes.json`, and atomically write `summary.json`.
-5. *(Optional, for Undo support)* Implement `revert <run_dir> [--file <rel>] --yes --json` verifying `after_sha256` before restoring from `baseline/` or removing added files, and point `antigravityBridge.runnerScriptPath` at your script.
+5. Built-in SHA-256 Undo works automatically from `changes.json` and `baseline/`; optionally set `antigravityBridge.runnerScriptPath` if you prefer a custom `revert` CLI.

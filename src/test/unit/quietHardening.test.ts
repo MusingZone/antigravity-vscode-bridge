@@ -1381,7 +1381,10 @@ describe('v0.2.8 review hardening: live snapshot grace preservation, poll resili
       try {
         mon.start(); // invocation 1 (scmSyncCalls=1)
         // Wait for several 20ms poll ticks (covers invocation 2 throwing in scmSyncCalls, invocation 3 throwing directly, and recovery on 4+)
-        await new Promise(resolve => setTimeout(resolve, 160));
+        const deadline = Date.now() + 800;
+        while (refreshInvocations < 4 && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
         assert.ok(
           refreshInvocations >= 4,
           `poll loop must keep rescheduling after thrown ticks, got only ${refreshInvocations} invocations`,

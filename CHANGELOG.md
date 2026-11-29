@@ -3,6 +3,22 @@
 All notable changes to **Antigravity Bridge (`local.antigravity-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] - 2026-11-29
+
+Conservative version bump over `0.3.0` delivering the `/gemini` Agent Skill, bundled portable Node.js runner, built-in SHA-256 Undo, and setup/task commands while remaining fully backward-compatible with `0.3.0` settings and the Run Directory Protocol.
+
+### Added
+- Contributed `/gemini` Agent Skill (`contributes.chatSkills` → `skills/gemini/SKILL.md`, `user-invocable: true`, `disable-model-invocation: true`) so VS Code Editor Chat users (Copilot harness and Local harness ≥ 1.109) can deterministically complete `/gem` → `/gemini` in the `/` slash menu without colliding with `@` file/attachment suggestions. (`@Gemini` completion itself is not provided because VS Code's public API deprecates `@` participants in the Copilot Agent Host harness.)
+- Bundled portable, zero-dependency, cross-platform Node.js runner co-located in the skill folder (`skills/gemini/scripts/agy-bridge-runner.mjs`) supporting `doctor`, `run`, and `revert` with safe default permissions (never passes `--dangerously-skip-permissions` automatically), rejection of Windows `.cmd`/`.bat` shims, and strict no-silent-fallback failure reporting (`AGY_CLI_NOT_FOUND`).
+- Built-in pure-Node all-or-nothing SHA-256-verified Undo (`src/core/builtInRevert.ts`), removing the external Python and `agy_run.py` requirement when `antigravityBridge.runnerScriptPath` is unset (explicit custom `runnerScriptPath` overrides remain supported).
+- Three new localized commands: **Antigravity: Run Task with Antigravity CLI…** (`antigravity.runTask`), **Antigravity: Check Setup (Doctor)** (`antigravity.checkSetup`), and **Antigravity: Export /gemini Skill for Agents Window & CLI…** (`antigravity.exportSkill`).
+- Two new settings: `antigravityBridge.cliPath` (`scope: "machine"`) and `antigravityBridge.defaultModel` (`scope: "application"`).
+- Platform-native default `runsDir` resolution (`%LOCALAPPDATA%\agy-run\runs` on Windows, `~/Library/Application Support/agy-run/runs` on macOS, `${XDG_STATE_HOME:-~/.local/state}/agy-run/runs` on Linux).
+
+### Changed
+- Extended verified PID cancellation (`verifyRunProcessIdentity`) to recognize the bundled Node.js runner (`agy-bridge-runner.mjs`) and configured custom runner script basenames alongside `agy_run.py` and `agy`/`agy.exe`.
+- Updated `viewsWelcome`, READMEs (EN & zh-CN), `docs/RUN-DIRECTORY-PROTOCOL.md`, `docs/ARCHITECTURE.md`, and `SECURITY.md` with explicit chat-surface support guidance (including one-time skill export for VS Code Agents window and terminal Copilot CLI), out-of-box onboarding, and external `agy` CLI prerequisites.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

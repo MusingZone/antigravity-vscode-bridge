@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, it } from 'node:test';
-import { findRunnerScript } from '../../core/paths';
 import {
   formatRevertRefusalMessage,
   invokeAgyRevert,
@@ -11,52 +10,11 @@ import {
 } from '../../core/revertRunner';
 import { createWorkspaceSnapshot, finalizeWorkspaceChanges } from '../../core/snapshot';
 
-const FALLBACK_REVERT_PY = [
-  'import hashlib, json, os, shutil, sys',
-  'args = sys.argv[1:]',
-  'assert args and args[0] == "revert"',
-  'run_dir = args[1]',
-  'files = []',
-  'i = 2',
-  'while i < len(args):',
-  '    if args[i] == "--file" and i + 1 < len(args):',
-  '        files.append(args[i + 1]); i += 2',
-  '    else:',
-  '        i += 1',
-  'with open(os.path.join(run_dir, "changes.json"), "r", encoding="utf-8") as f:',
-  '    doc = json.load(f)',
-  'cwd = doc["cwd"]',
-  'wanted = set(files) if files else None',
-  'reverted, refused = [], []',
-  'def sha(p):',
-  '    with open(p, "rb") as fp: return hashlib.sha256(fp.read()).hexdigest()',
-  'for kind in ("modified", "deleted", "added"):',
-  '    for item in doc.get(kind, []):',
-  '        rel = item["path"]',
-  '        if wanted is not None and rel not in wanted: continue',
-  '        target = os.path.join(cwd, *rel.split("/"))',
-  '        if kind in ("modified", "added"):',
-  '            if not os.path.isfile(target) or sha(target) != item.get("after_sha256"):',
-  '                refused.append({"path": rel, "kind": kind, "reason": "current file hash differs from post-run hash"})',
-  '                continue',
-  '        elif kind == "deleted" and os.path.exists(target):',
-  '            refused.append({"path": rel, "kind": kind, "reason": "deleted file was recreated after run"})',
-  '            continue',
-  '        if kind == "added":',
-  '            os.remove(target)',
-  '            reverted.append({"path": rel, "action": "deleted_added", "from_kind": kind})',
-  '        else:',
-  '            base = os.path.join(run_dir, *(item["baseline_path"].split("/")))',
-  '            os.makedirs(os.path.dirname(target), exist_ok=True)',
-  '            shutil.copy2(base, target)',
-  '            reverted.append({"path": rel, "action": "restored_baseline", "from_kind": kind})',
-  'status = "refused" if refused else "ok"',
-  'print(json.dumps({"status": status, "run_id": doc["run_id"], "reverted_count": len(reverted), "reverted": reverted, "refused": refused}))',
-  'sys.exit(0 if status == "ok" else 1)',
-].join('\n');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const BUNDLED_RUNNER_PATH = path.join(REPO_ROOT, 'skills', 'gemini', 'scripts', 'agy-bridge-runner.mjs');
 
 describe('revert invocation and process verification', () => {
-  it('constructs CLI args and formats post-run modification refusal clearly', async () => {
+  it('constructs CLI args for explicit external script override and formats post-run refusal clearly', async () => {
     let capturedArgs: string[] = [];
     const res = await invokeAgyRevert({
       runDir: 'C:\\temp\\fake-run',
@@ -97,8 +55,8 @@ describe('revert invocation and process verification', () => {
     assert.match(msg, /modified since run ended/);
   });
 
-  it('integrates cleanly with real agy_run.py revert (both clean revert and post-run edit refusal)', async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-realrevert-'));
+  it('uses built-in pure-Node SHA-256 revert by default (no Python or runnerScriptPath required)', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-builtinrevert-'));
     const wsDir = path.join(tmpRoot, 'ws');
     const runDir = path.join(tmpRoot, 'run-01');
     try {
@@ -118,22 +76,15 @@ describe('revert invocation and process verification', () => {
       fs.writeFileSync(addFile, 'created-by-agent\n', 'utf8');
       finalizeWorkspaceChanges(wsDir, runDir, snap);
 
-      let runnerScriptPath: string | undefined;
-      assert.throws(() => findRunnerScript(), /antigravityBridge\.runnerScriptPath/);
-      assert.equal(findRunnerScript(__filename), path.resolve(__filename));
-      // Use a protocol-equivalent revert script stub for hermetic testing.
-      runnerScriptPath = path.join(tmpRoot, 'agy_run_stub.py');
-      fs.writeFileSync(runnerScriptPath, FALLBACK_REVERT_PY, 'utf8');
-
-      // Simulate user editing modFile AFTER the run -> agy_run.py revert must refuse
+      // Simulate user editing modFile AFTER the run -> built-in revert must refuse
       fs.writeFileSync(modFile, 'v3-edited-by-user\n', 'utf8');
-      const refusedRes = await invokeAgyRevert({ runDir, files: ['a.txt'], runnerScriptPath });
+      const refusedRes = await invokeAgyRevert({ runDir, files: ['a.txt'] });
       assert.equal(refusedRes.status, 'refused');
       assert.equal(fs.readFileSync(modFile, 'utf8'), 'v3-edited-by-user\n');
 
-      // Restore modFile to exact post-run state -> full revert succeeds
+      // Restore modFile to exact post-run state -> full built-in revert succeeds with zero external deps
       fs.writeFileSync(modFile, 'v2-by-agent\n', 'utf8');
-      const okRes = await invokeAgyRevert({ runDir, runnerScriptPath });
+      const okRes = await invokeAgyRevert({ runDir });
       assert.equal(okRes.status, 'ok');
       assert.equal(okRes.reverted.length, 3);
       assert.equal(fs.readFileSync(modFile, 'utf8'), 'v1\n');
@@ -144,7 +95,29 @@ describe('revert invocation and process verification', () => {
     }
   });
 
-  it('enables cancel only when PID and creation timestamp match that run', () => {
+  it('supports explicit Node runner script override via runnerScriptPath', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-noderevert-'));
+    const wsDir = path.join(tmpRoot, 'ws');
+    const runDir = path.join(tmpRoot, 'run-02');
+    try {
+      fs.mkdirSync(wsDir, { recursive: true });
+      fs.mkdirSync(runDir, { recursive: true });
+      const target = path.join(wsDir, 'note.txt');
+      fs.writeFileSync(target, 'original\n', 'utf8');
+      const snap = createWorkspaceSnapshot(wsDir, runDir);
+      fs.writeFileSync(target, 'edited\n', 'utf8');
+      finalizeWorkspaceChanges(wsDir, runDir, snap);
+
+      const okRes = await invokeAgyRevert({ runDir, runnerScriptPath: BUNDLED_RUNNER_PATH });
+      assert.equal(okRes.status, 'ok');
+      assert.equal(okRes.reverted.length, 1);
+      assert.equal(fs.readFileSync(target, 'utf8'), 'original\n');
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies agy_run.py, bundled agy-bridge-runner.mjs, configured custom runners, and rejects recycled PIDs', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-procver-'));
     try {
       fs.writeFileSync(
@@ -172,7 +145,7 @@ describe('revert invocation and process verification', () => {
       assert.equal(badVer.verifiable, false);
 
       // Matching agy_run.py runner PID within start window -> verifiable
-      const goodVer = verifyRunProcessIdentity(tmpDir, [
+      const goodPy = verifyRunProcessIdentity(tmpDir, [
         {
           ProcessId: 5000,
           ParentProcessId: 100,
@@ -181,8 +154,50 @@ describe('revert invocation and process verification', () => {
           CreationEpochSec: 1700000002,
         },
       ]);
-      assert.equal(goodVer.verifiable, true);
-      assert.equal(goodVer.targetPid, 5000);
+      assert.equal(goodPy.verifiable, true);
+      assert.equal(goodPy.targetPid, 5000);
+
+      // Matching bundled Node.js runner PID within start window -> verifiable
+      const goodNode = verifyRunProcessIdentity(tmpDir, [
+        {
+          ProcessId: 5000,
+          ParentProcessId: 100,
+          Name: 'node.exe',
+          CommandLine: 'node.exe C:\\ext\\skills\\gemini\\scripts\\agy-bridge-runner.mjs run --cwd C:\\repo',
+          CreationEpochSec: 1700000001,
+        },
+      ]);
+      assert.equal(goodNode.verifiable, true);
+      assert.equal(goodNode.targetPid, 5000);
+
+      // Out-of-window Node runner PID -> must reject
+      const staleNode = verifyRunProcessIdentity(tmpDir, [
+        {
+          ProcessId: 5000,
+          ParentProcessId: 100,
+          Name: 'node.exe',
+          CommandLine: 'node.exe C:\\ext\\skills\\gemini\\scripts\\agy-bridge-runner.mjs run --cwd C:\\repo',
+          CreationEpochSec: 1700005000,
+        },
+      ]);
+      assert.equal(staleNode.verifiable, false);
+
+      // Configured custom runner script -> verifiable when explicitly passed
+      const customRunner = verifyRunProcessIdentity(
+        tmpDir,
+        [
+          {
+            ProcessId: 5000,
+            ParentProcessId: 100,
+            Name: 'node.exe',
+            CommandLine: 'node.exe C:\\custom\\my-wrapper.mjs run --cwd C:\\repo',
+            CreationEpochSec: 1700000001,
+          },
+        ],
+        { configuredRunnerScriptPath: 'C:\\custom\\my-wrapper.mjs' },
+      );
+      assert.equal(customRunner.verifiable, true);
+      assert.equal(customRunner.targetPid, 5000);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

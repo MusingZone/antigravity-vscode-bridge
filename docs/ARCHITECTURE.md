@@ -1,6 +1,6 @@
 # Architecture & Design
 
-**Antigravity Bridge (`local.antigravity-bridge`)** is an unofficial, zero-dependency VS Code extension built strictly on **100% Stable VS Code APIs** (`engines.vscode: "^1.100.0"`, no `enabledApiProposals`). It monitors local run directories written by an external Antigravity CLI runner (`agy_run.py` or any compatible implementation of the [Run Directory Protocol](RUN-DIRECTORY-PROTOCOL.md)) and provides per-run Live Progress webviews, Activity Bar monitoring, Source Control QuickDiff review, Keep/Undo workflows, and quiet workspace-scoped finish notifications with built-in English and Simplified Chinese l10n.
+**Antigravity Bridge (`local.antigravity-bridge`)** is an unofficial, zero-dependency VS Code extension built strictly on **100% Stable VS Code APIs** (`engines.vscode: "^1.100.0"`, no `enabledApiProposals`). It contributes the `/gemini` Agent Skill (`contributes.chatSkills`, VS Code ≥ 1.109), bundles a portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) for local Google Antigravity CLI (`agy`) runs, monitors any run directory following the [Run Directory Protocol](RUN-DIRECTORY-PROTOCOL.md), and provides per-run Live Progress webviews, Activity Bar monitoring, Source Control QuickDiff review, built-in pure-Node SHA-256 Keep/Undo, and quiet workspace-scoped finish notifications with built-in English and Simplified Chinese l10n.
 
 ---
 
@@ -8,9 +8,14 @@
 
 ```mermaid
 flowchart LR
+  subgraph Entry["Invocation"]
+    SKILL["/gemini Agent Skill (contributes.chatSkills / exported)"]
+    CMD["Antigravity: Run Task Command"]
+  end
+
   subgraph Runner["Runner"]
-    CLI["External Runner (agy_run.py / custom)"]
-    REV["Verified Revert CLI (revert --yes --json)"]
+    CLI["Bundled Node Runner (agy-bridge-runner.mjs) or Custom Runner"]
+    AGY["External Local Antigravity CLI (agy)"]
   end
 
   subgraph FileSystem["File System"]
@@ -21,12 +26,15 @@ flowchart LR
   end
 
   subgraph Extension["Extension"]
-    CORE["Pure Core (src/core/*.ts: runParser, workspaceOwnership, liveProgressModel, liveProgressRegistry, snapshot, notificationPolicy, notificationDedupe, settings, l10n)"]
+    CORE["Pure Core (src/core/*.ts: paths, builtInRevert, revertRunner, runParser, workspaceOwnership, liveProgressModel, liveProgressRegistry, snapshot, notificationPolicy, notificationDedupe, skillExport, setupCheck, settings, l10n)"]
     MON["RunMonitorController (Runs TreeView + Status Bar + Output)"]
     PANEL["LiveProgressPanelController (Map<runId, WebviewPanel>)"]
     SCM["AntigravityScmController (SCM + QuickDiff + agy-baseline:)"]
   end
 
+  SKILL --> CLI
+  CMD --> CLI
+  CLI --> AGY
   CLI --> META
   CLI --> PROG
   CLI --> BASE
@@ -39,7 +47,7 @@ flowchart LR
   MON --> PANEL
   MON --> SCM
   MON <--> MARK
-  SCM -->|"Undo / Undo All (SHA-256 verified)"| REV
+  SCM -->|"Undo / Undo All (Built-in SHA-256 or custom override)"| CORE
 ```
 
 ---
@@ -51,7 +59,7 @@ flowchart LR
    - Antigravity Bridge achieves equivalent UX using `vscode.scm.createSourceControl`, `QuickDiffProvider`, `TextDocumentContentProvider` (`agy-baseline:`), `vscode.changes` multi-file diff, `TreeDataProvider` with badges/inline actions, `vscode.l10n.t`, and nonce-CSP `WebviewPanel`s—with `"dependencies"` completely empty.
 2. **Strict `src/core/` vs. `src/` boundary for fast hermetic tests.**
    - Every nontrivial state machine, parser, path normalizer, ownership rule, tree-refresh planner, timeline aggregator, notification classifier, cross-window deduplicator, l10n formatter, and settings compatibility resolver lives in `src/core/*.ts` with **zero** `vscode` module imports.
-   - `npm test` (`node scripts/test.js`, invoking `node --test` over compiled `out/test/unit/**/*.test.js` files) executes all 15 unit test suites (59 tests) in ~3 seconds under standard Node.js without launching an Electron Extension Host.
+   - `npm test` (`node scripts/test.js`, invoking `node --test` over compiled `out/test/unit/**/*.test.js` files) executes the full unit test suite in a few seconds under standard Node.js without launching an Electron Extension Host.
 3. **Quiet multi-window isolation (`origin_cwd` routing).**
    - Every open VS Code window watches the shared runs folder, yet only the window owning the submitting workspace (`origin_cwd`, falling back to non-scratch `cwd` on legacy runs) auto-opens Live Progress panels, lights up the status bar, badges the Activity Bar, or shows finish notifications. Empty and unrelated windows stay silent.
 4. **Resilience to Windows file-locking and partial writes.**
@@ -63,20 +71,22 @@ flowchart LR
 
 | Layer | File | Responsibility |
 | --- | --- | --- |
-| **Activation** | `src/extension.ts` | Binds `src/core/l10n.ts` to `vscode.l10n.t`, registers `Antigravity Progress` OutputChannel, `agy-baseline:` content provider, SCM controller, Runs `TreeView`, all 18 `antigravity.*` commands, config/workspace listeners, and outdated-host watcher. |
+| **Activation** | `src/extension.ts` | Binds `src/core/l10n.ts` to `vscode.l10n.t`, registers `Antigravity Progress` OutputChannel, `agy-baseline:` content provider, SCM controller, Runs `TreeView`, all 21 `antigravity.*` commands, config/workspace listeners, and outdated-host watcher. |
+| **Task & Setup Commands** | `src/extensionCommands.ts` | Implements `Antigravity: Run Task with Antigravity CLI`, `Antigravity: Check Setup (Doctor)`, and `Antigravity: Export /gemini Skill for Agents Window & CLI` using safe Node spawning (never launching Electron GUI) and explicit user confirmation. |
+| **Agent Skill & Runner** | `skills/gemini/SKILL.md`, `skills/gemini/scripts/agy-bridge-runner.mjs` | Contributed `/gemini` Agent Skill (`contributes.chatSkills`, `disable-model-invocation: true`) with co-located zero-dependency cross-platform Node.js runner (`doctor`, `run`, `revert`) so VS Code's Agent Host skill bundler includes the runner automatically. |
 | **Runs Monitor** | `src/runMonitor.ts` | Polls watched run directories (1 s active / 5 s idle + `fs.watch` 250 ms debounce), manages 4 s finalize grace & live snapshot preservation, updates Status Bar (`AGY` text / `Antigravity Bridge` tooltips) and `TreeView` (readable statuses, tooltip-only warnings), verifies PIDs for `Cancel Run`, and dispatches finish notifications. |
 | **Live Progress UI** | `src/liveProgressPanel.ts` | Manages `SingleLiveProgressPanel` instances (`WebviewPanel` with strict nonce CSP, localized strings, ARIA landmarks/toggles, theme `color-mix` tokens, high-contrast support), delta/snapshot postMessage updates, file-link click routing, and non-focus-stealing tab reuse (`getActiveViewColumn()`). |
-| **SCM & QuickDiff** | `src/scmView.ts` | Implements `Antigravity Changes` Source Control provider (`Added`, `Modified`, `Deleted`), live in-progress diffing (`_baseline_stage/` + `_baseline_manifest.json`), post-run diffing (`baseline/` + `changes.json`), editor gutter QuickDiff, `vscode.changes` multi-diff, `globalState`-persisted Keep, and Undo via `revertRunner.ts`. |
+| **SCM & QuickDiff** | `src/scmView.ts` | Implements `Antigravity Changes` Source Control provider (`Added`, `Modified`, `Deleted`), live in-progress diffing (`_baseline_stage/` + `_baseline_manifest.json`), post-run diffing (`baseline/` + `changes.json`), editor gutter QuickDiff, `vscode.changes` multi-diff, `globalState`-persisted Keep, and Undo via `revertRunner.ts` / `builtInRevert.ts`. |
 | **Baseline URI** | `src/baselineProvider.ts` | Read-only `TextDocumentContentProvider` serving pre-run baseline file contents under the `agy-baseline:` URI scheme. |
 | **Core: l10n & Settings** | `src/core/l10n.ts`, `src/core/settings.ts` | Zero-dependency `{0}` message translator bridged to `vscode.l10n.t` (with JSON bundle support for tests/screenshots) and backward-compatible `antigravityBridge.liveProgress.autoOpen` → `antigravity.liveProgress.autoOpen` resolution. |
 | **Core: Protocol** | `src/core/runParser.ts` | Parses `run_meta.json`, `summary.json`, `progress.jsonl`, `changes.json`, `brief.md`, and `cancel.json`; implements byte-offset `ProgressTailer` with partial-line buffering and transient lock recovery. |
-| **Core: Paths** | `src/core/paths.ts` | Expands `%ENV%` / `~`, resolves default `%LOCALAPPDATA%\agy-run\runs`, and locates `python` and `agy_run.py`. |
+| **Core: Paths & Diagnostics** | `src/core/paths.ts`, `src/core/setupCheck.ts`, `src/core/skillExport.ts` | Expands `%ENV%` / `~`, resolves platform-native `runsDir`, locates `agy` CLI and standalone `node`, builds setup doctor reports, parses `SKILL.md` frontmatter, and exports standalone skills with overwrite protection. |
 | **Core: Ownership** | `src/core/workspaceOwnership.ts` | Lexical cross-platform path normalization, segment-boundary containment checks, `--scratch` detection, `origin_cwd` window ownership, and SCM workspace relevance. |
 | **Core: Timeline** | `src/core/liveProgressModel.ts` | Maps raw `ProgressRecord` events into localized timeline items (English default, Simplified Chinese via l10n), collapses consecutive duplicates (`×N`), extracts heartbeat metrics, and recovers 140-char wrapper-truncated file paths. |
 | **Core: Panel Registry** | `src/core/liveProgressRegistry.ts` | `Map<runId, Panel>` registry enforcing one panel per `runId`, never overwriting running panels, and reusing the most recently finished panel on auto-open. |
 | **Core: Tree Diff** | `src/core/runTreeState.ts` | Computes minimal TreeView refresh plans (`none` / element-scoped `items` / `root`) and extracts `ParsedRun` targets from command arguments. |
 | **Core: Snapshots** | `src/core/snapshot.ts` | Scans workspaces, reads `_baseline_manifest.json` and `_baseline_stage/` for live in-progress diffs, and resolves baseline files safely without path traversal. |
-| **Core: Revert & PID** | `src/core/revertRunner.ts` | Invokes `agy_run.py revert --yes --json`, formats post-run edit refusal diagnostics, queries `Win32_Process`, verifies runner/child PID + creation time, and terminates verified process trees. |
+| **Core: Revert & PID** | `src/core/builtInRevert.ts`, `src/core/revertRunner.ts` | Pure-Node all-or-nothing SHA-256 revert (plus optional custom external script override), post-run edit refusal diagnostics, `Win32_Process` inspection, runner/child PID + creation-time verification, and process-tree termination. |
 | **Core: Notifications** | `src/core/notificationPolicy.ts` | Classifies run finishes (`silent` / `warning` / `error`), enforces actionable warning allowlists, detects startup backlog & fast post-activation runs, and coalesces concurrent toasts/flashes. |
 | **Core: Toast Dedupe** | `src/core/notificationDedupe.ts` | Three-tier toast deduplication across poll ticks (memory), window reloads (`globalState` LRU), and concurrent windows (`O_CREAT | O_EXCL` `.vscode-bridge-notified.json`). |
 | **Core: File Opener** | `src/core/fileOpenStrategy.ts` | Routes Markdown/previewable files through `vscode.open` (honoring `workbench.editorAssociations`) with automatic fallback to `openTextDocument`. |

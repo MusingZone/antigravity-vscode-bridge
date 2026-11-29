@@ -5,6 +5,11 @@ import { AntigravityBaselineContentProvider, BASELINE_SCHEME } from './baselineP
 import { checkForNewerInstalledVersion } from './core/extensionVersionCheck';
 import { setCoreTranslator } from './core/l10n';
 import { RunCommandArg } from './core/runTreeState';
+import {
+  checkAntigravitySetupCommand,
+  exportGeminiSkillCommand,
+  runTaskWithAntigravityCommand,
+} from './extensionCommands';
 import { RunMonitorController } from './runMonitor';
 import { AgyResourceState, AntigravityScmController } from './scmView';
 
@@ -176,6 +181,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('antigravity.cancelRun', async (arg?: RunCommandArg) => {
       await runMonitor.cancelRun(arg);
+    }),
+    vscode.commands.registerCommand('antigravity.runTask', async () => {
+      await runTaskWithAntigravityCommand(context, runMonitor, output);
+    }),
+    vscode.commands.registerCommand('antigravity.checkSetup', async () => {
+      await checkAntigravitySetupCommand(context, output);
+    }),
+    vscode.commands.registerCommand('antigravity.exportSkill', async () => {
+      await exportGeminiSkillCommand(context, output);
     }),
   );
 

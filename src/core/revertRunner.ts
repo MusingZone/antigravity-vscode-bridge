@@ -1,8 +1,9 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { revertRunInProcess } from './builtInRevert';
 import { t } from './l10n';
-import { findPythonExecutable, findRunnerScript } from './paths';
+import { findNodeExecutable, findPythonExecutable, findRunnerScript } from './paths';
 import { RunMeta, safeReadJson } from './runParser';
 
 export interface RevertRefusalItem {
@@ -25,13 +26,13 @@ export interface RevertResult {
 export type ExecFileLike = (
   file: string,
   args: string[],
-  options: { windowsHide: boolean; timeout: number; encoding: BufferEncoding },
+  options: { windowsHide: boolean; timeout: number; encoding: BufferEncoding; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
 export function defaultExecFile(
   file: string,
   args: string[],
-  options: { windowsHide: boolean; timeout: number; encoding: BufferEncoding },
+  options: { windowsHide: boolean; timeout: number; encoding: BufferEncoding; env?: NodeJS.ProcessEnv },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -41,6 +42,7 @@ export function defaultExecFile(
         windowsHide: options.windowsHide,
         timeout: options.timeout,
         encoding: options.encoding,
+        env: options.env,
         maxBuffer: 4 * 1024 * 1024,
       },
       (err, stdout, stderr) => {
@@ -62,6 +64,34 @@ export function defaultExecFile(
   });
 }
 
+function resolveExternalScriptRuntime(scriptPath: string, explicitPythonPath?: string): {
+  executable: string;
+  prefixArgs: string[];
+  env?: NodeJS.ProcessEnv;
+} {
+  const ext = path.extname(scriptPath).toLowerCase();
+  if (ext === '.mjs' || ext === '.cjs' || ext === '.js') {
+    const nodeRt = findNodeExecutable();
+    return {
+      executable: nodeRt.executable,
+      prefixArgs: [scriptPath],
+      env: nodeRt.useElectronRunAsNode ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined,
+    };
+  }
+  if (ext === '.py' || explicitPythonPath) {
+    return { executable: explicitPythonPath ?? findPythonExecutable(), prefixArgs: [scriptPath] };
+  }
+  return { executable: scriptPath, prefixArgs: [] };
+}
+
+/**
+ * Reverts files from a finished Antigravity run with strict SHA-256 verification.
+ *
+ * - When `runnerScriptPath` is empty (default) and no custom `execFileFn` is injected, executes
+ *   pure-Node `revertRunInProcess()` directly with zero external Python or script dependencies.
+ * - When `runnerScriptPath` is explicitly configured (or `execFileFn` is injected for testing),
+ *   invokes that external script using the documented `revert <run_dir> [--file ...] --yes --json` contract.
+ */
 export async function invokeAgyRevert(options: {
   runDir: string;
   files?: string[];
@@ -69,11 +99,16 @@ export async function invokeAgyRevert(options: {
   runnerScriptPath?: string;
   execFileFn?: ExecFileLike;
 }): Promise<RevertResult> {
-  const execFn = options.execFileFn ?? defaultExecFile;
-  const pythonExe = options.pythonPath ?? findPythonExecutable();
-  const scriptPath = findRunnerScript(options.runnerScriptPath);
+  const hasExplicitScript = Boolean(options.runnerScriptPath && options.runnerScriptPath.trim());
+  if (!hasExplicitScript && !options.execFileFn) {
+    return revertRunInProcess({ runDir: options.runDir, files: options.files });
+  }
 
-  const args = [scriptPath, 'revert', path.resolve(options.runDir)];
+  const execFn = options.execFileFn ?? defaultExecFile;
+  const scriptPath = findRunnerScript(options.runnerScriptPath);
+  const { executable, prefixArgs, env } = resolveExternalScriptRuntime(scriptPath, options.pythonPath);
+
+  const args = [...prefixArgs, 'revert', path.resolve(options.runDir)];
   for (const f of options.files ?? []) {
     if (f && f.trim()) {
       args.push('--file', f.trim());
@@ -81,10 +116,11 @@ export async function invokeAgyRevert(options: {
   }
   args.push('--yes', '--json');
 
-  const { stdout, stderr, exitCode } = await execFn(pythonExe, args, {
+  const { stdout, stderr, exitCode } = await execFn(executable, args, {
     windowsHide: true,
     timeout: 30000,
     encoding: 'utf8',
+    env,
   });
 
   const trimmed = stdout.trim();
@@ -115,7 +151,7 @@ export async function invokeAgyRevert(options: {
     status: 'error',
     reverted: [],
     refused: [],
-    detail: (stderr || stdout || `agy_run.py revert exited with code ${exitCode}`).trim().slice(0, 500),
+    detail: (stderr || stdout || `Runner revert exited with code ${exitCode}`).trim().slice(0, 500),
   };
 }
 
@@ -180,6 +216,11 @@ export interface ProcessVerification {
   reason: string;
 }
 
+export interface VerifyRunProcessOptions {
+  /** Optional additional configured runner script basenames (e.g. from `antigravityBridge.runnerScriptPath`). */
+  configuredRunnerScriptPath?: string;
+}
+
 /**
  * Verifies that `run_meta.json`'s `pid` or `child_pid` still belongs to that exact Antigravity run
  * (matching binary/script identity and start timestamp window) before enabling or executing cancellation.
@@ -187,6 +228,7 @@ export interface ProcessVerification {
 export function verifyRunProcessIdentity(
   runDir: string,
   processes: WinProcessRecord[],
+  options?: VerifyRunProcessOptions,
 ): ProcessVerification {
   const summaryPath = path.join(runDir, 'summary.json');
   if (fs.existsSync(summaryPath)) {
@@ -212,6 +254,11 @@ export function verifyRunProcessIdentity(
     };
   }
 
+  const extraScriptName =
+    options?.configuredRunnerScriptPath && options.configuredRunnerScriptPath.trim()
+      ? (options.configuredRunnerScriptPath.trim().split(/[\\/]/).pop() ?? '').toLowerCase()
+      : '';
+
   const byPid = new Map<number, WinProcessRecord>(processes.map(p => [p.ProcessId, p]));
 
   if (typeof meta.pid === 'number' && meta.pid > 0) {
@@ -220,12 +267,26 @@ export function verifyRunProcessIdentity(
       const nameLow = (proc.Name || '').toLowerCase();
       const cmdLow = (proc.CommandLine || '').toLowerCase();
       const isPythonRunner = nameLow.includes('python') && cmdLow.includes('agy_run.py');
+      const isNodeBundledRunner =
+        (nameLow === 'node.exe' || nameLow === 'node') && cmdLow.includes('agy-bridge-runner.mjs');
+      const isConfiguredScript =
+        Boolean(extraScriptName) &&
+        extraScriptName.length >= 4 &&
+        cmdLow.includes(extraScriptName) &&
+        (nameLow.includes('python') || nameLow === 'node.exe' || nameLow === 'node');
+
       const timeMatches =
         proc.CreationEpochSec !== null &&
         proc.CreationEpochSec >= startedEpoch - 60 &&
         proc.CreationEpochSec <= startedEpoch + 120;
-      if (isPythonRunner && timeMatches) {
-        return { verifiable: true, targetPid: proc.ProcessId, reason: 'Verified agy_run.py runner PID.' };
+
+      if ((isPythonRunner || isNodeBundledRunner || isConfiguredScript) && timeMatches) {
+        const label = isNodeBundledRunner
+          ? 'Verified agy-bridge-runner.mjs runner PID.'
+          : isPythonRunner
+            ? 'Verified agy_run.py runner PID.'
+            : `Verified ${extraScriptName} runner PID.`;
+        return { verifiable: true, targetPid: proc.ProcessId, reason: label };
       }
     }
   }
