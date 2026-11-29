@@ -1,5 +1,5 @@
 {
-  "description": "Google Antigravity CLI（agy）的 VS Code 集成：在 Chat 或 Copilot CLI 中用 /gemini 把任务交给 Gemini 智能体，实时查看进度，逐一审阅改动并选择保留或撤销。非官方扩展。",
+  "description": "将 Google Antigravity CLI 的 Gemini 智能体接入 VS Code 和 Copilot：用 /gemini 委派任务、实时查看进度，审阅改动并选择保留或撤销。非官方扩展。",
   "untrustedWorkspaces.description": "Antigravity Bridge 会读取本地运行日志，按需调用本地 Antigravity CLI，并执行经校验的文件撤销。",
   "viewContainer.antigravity": "Antigravity",
   "view.runs": "运行记录",

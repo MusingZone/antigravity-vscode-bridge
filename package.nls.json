@@ -1,5 +1,5 @@
 {
-  "description": "Google Antigravity CLI (agy) integration for VS Code: delegate tasks to the Gemini agent with /gemini in Chat or Copilot CLI, follow them live, and review every file change with Keep or Undo. Unofficial.",
+  "description": "Bring the Google Antigravity CLI's Gemini agent to VS Code and Copilot. Delegate with /gemini, watch live progress, and review changes with Keep or Undo. Unofficial.",
   "untrustedWorkspaces.description": "Antigravity Bridge inspects local run logs, runs the local Antigravity CLI on request, and executes verified file reverts.",
   "viewContainer.antigravity": "Antigravity",
   "view.runs": "Runs",

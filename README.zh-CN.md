@@ -1,4 +1,4 @@
-# Antigravity Gemini Agent for VS Code & Copilot
+# Antigravity for VS Code & Copilot — /gemini, Live Progress & Diff Review
 
 [![Visual Studio Marketplace](https://img.shields.io/visual-studio-marketplace/v/MusingZone.antigravity-vscode-bridge?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
 [![Installs](https://img.shields.io/visual-studio-marketplace/i/MusingZone.antigravity-vscode-bridge)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
@@ -20,7 +20,7 @@
 
 ## 快速上手
 
-1. 在扩展视图搜索 **Antigravity Gemini Agent for VS Code & Copilot** 安装，或执行 `code --install-extension MusingZone.antigravity-vscode-bridge`。
+1. 在扩展视图搜索 **Antigravity for VS Code & Copilot** 安装，或执行 `code --install-extension MusingZone.antigravity-vscode-bridge`。
 2. 安装 [Google Antigravity CLI](https://antigravity.google)（`agy`）并登录，然后运行 **Antigravity: 检查环境（Doctor）**。
 3. 在聊天中输入 `/gemini <任务>`，或运行 **Antigravity: 使用 Antigravity CLI 运行任务…**。
 

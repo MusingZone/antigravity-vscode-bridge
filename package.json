@@ -1,8 +1,8 @@
 {
   "name": "antigravity-vscode-bridge",
-  "displayName": "Antigravity Gemini Agent for VS Code & Copilot",
+  "displayName": "Antigravity for VS Code & Copilot — /gemini, Live Progress & Diff Review",
   "description": "%description%",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "MusingZone",
   "license": "MIT",
   "l10n": "./l10n",
@@ -22,9 +22,7 @@
     "antigravity vscode",
     "agy",
     "gemini",
-    "gemini cli",
     "gemini agent",
-    "gemini code assist",
     "vscode",
     "vs code",
     "cli",
@@ -40,7 +38,10 @@
     "live progress",
     "diff review",
     "code review",
-    "keep undo"
+    "keep undo",
+    "谷歌反重力",
+    "反重力",
+    "智能体"
   ],
   "engines": {
     "vscode": "^1.100.0"

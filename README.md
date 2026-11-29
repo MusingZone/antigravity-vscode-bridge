@@ -1,4 +1,4 @@
-# Antigravity Gemini Agent for VS Code & Copilot
+# Antigravity for VS Code & Copilot — /gemini, Live Progress & Diff Review
 
 [![Visual Studio Marketplace](https://img.shields.io/visual-studio-marketplace/v/MusingZone.antigravity-vscode-bridge?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
 [![Installs](https://img.shields.io/visual-studio-marketplace/i/MusingZone.antigravity-vscode-bridge)](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge)
@@ -20,7 +20,7 @@
 
 ## Quick start
 
-1. Install **Antigravity Gemini Agent for VS Code & Copilot** from the Extensions view, or run `code --install-extension MusingZone.antigravity-vscode-bridge`.
+1. Install **Antigravity for VS Code & Copilot** from the Extensions view, or run `code --install-extension MusingZone.antigravity-vscode-bridge`.
 2. Install [Google Antigravity CLI](https://antigravity.google) (`agy`) and sign in. Then run **Antigravity: Check Setup (Doctor)**.
 3. Type `/gemini <task>` in Chat, or run **Antigravity: Run Task with Antigravity CLI…**.
 

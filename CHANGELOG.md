@@ -3,6 +3,12 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.2] - 2026-11-29
+
+### Changed
+- Refined the extension display name to highlight VS Code and Copilot integration, `/gemini`, live progress and diff review.
+- Improved Marketplace descriptions and search terms, including Chinese keywords.
+
 ## [0.4.1] - 2026-11-29
 
 ### Changed
