@@ -1,0 +1,392 @@
+{
+  "name": "antigravity-bridge",
+  "displayName": "Antigravity Bridge",
+  "description": "%description%",
+  "version": "0.3.0",
+  "publisher": "local",
+  "private": true,
+  "license": "MIT",
+  "l10n": "./l10n",
+  "author": "MusingZone <musingzone@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MusingZone/antigravity-vscode-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MusingZone/antigravity-vscode-bridge/issues"
+  },
+  "homepage": "https://github.com/MusingZone/antigravity-vscode-bridge#readme",
+  "keywords": [
+    "vscode-extension",
+    "antigravity",
+    "copilot",
+    "ai-agent",
+    "scm",
+    "diff",
+    "live-progress",
+    "code-review"
+  ],
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "%untrustedWorkspaces.description%"
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "antigravity",
+          "title": "%viewContainer.antigravity%",
+          "icon": "media/antigravity.svg"
+        }
+      ]
+    },
+    "views": {
+      "antigravity": [
+        {
+          "id": "antigravity.runsView",
+          "name": "%view.runs%"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "antigravity.runsView",
+        "contents": "%view.runs.welcome%"
+      }
+    ],
+    "commands": [
+      {
+        "command": "antigravity.refreshRuns",
+        "title": "%command.refreshRuns%",
+        "category": "%command.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "antigravity.focusMonitor",
+        "title": "%command.focusMonitor%",
+        "category": "%command.category%",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "antigravity.showLiveProgress",
+        "title": "%command.showLiveProgress%",
+        "category": "%command.category%",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "antigravity.openAllChanges",
+        "title": "%command.openAllChanges%",
+        "category": "%command.category%",
+        "icon": "$(diff-multiple)"
+      },
+      {
+        "command": "antigravity.openFileDiff",
+        "title": "%command.openFileDiff%",
+        "category": "%command.category%",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "antigravity.openChangedFile",
+        "title": "%command.openChangedFile%",
+        "category": "%command.category%",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "antigravity.keepFile",
+        "title": "%command.keepFile%",
+        "category": "%command.category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "antigravity.keepAll",
+        "title": "%command.keepAll%",
+        "category": "%command.category%",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "antigravity.undoFile",
+        "title": "%command.undoFile%",
+        "category": "%command.category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "antigravity.undoAll",
+        "title": "%command.undoAll%",
+        "category": "%command.category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "antigravity.restoreDismissedChanges",
+        "title": "%command.restoreDismissedChanges%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "antigravity.selectRunChanges",
+        "title": "%command.selectRunChanges%",
+        "category": "%command.category%",
+        "icon": "$(source-control)"
+      },
+      {
+        "command": "antigravity.openRunChanges",
+        "title": "%command.openRunChanges%",
+        "category": "%command.category%",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "antigravity.openRunDir",
+        "title": "%command.openRunDir%",
+        "category": "%command.category%",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "antigravity.openBrief",
+        "title": "%command.openBrief%",
+        "category": "%command.category%",
+        "icon": "$(book)"
+      },
+      {
+        "command": "antigravity.openResponse",
+        "title": "%command.openResponse%",
+        "category": "%command.category%",
+        "icon": "$(markdown)"
+      },
+      {
+        "command": "antigravity.showOutput",
+        "title": "%command.showOutput%",
+        "category": "%command.category%",
+        "icon": "$(output)"
+      },
+      {
+        "command": "antigravity.cancelRun",
+        "title": "%command.cancelRun%",
+        "category": "%command.category%",
+        "icon": "$(stop-circle)"
+      }
+    ],
+    "menus": {
+      "scm/title": [
+        {
+          "command": "antigravity.openAllChanges",
+          "when": "scmProvider == antigravity",
+          "group": "navigation@1"
+        },
+        {
+          "command": "antigravity.keepAll",
+          "when": "scmProvider == antigravity",
+          "group": "navigation@2"
+        },
+        {
+          "command": "antigravity.undoAll",
+          "when": "scmProvider == antigravity",
+          "group": "navigation@3"
+        },
+        {
+          "command": "antigravity.restoreDismissedChanges",
+          "when": "scmProvider == antigravity",
+          "group": "1_actions@1"
+        }
+      ],
+      "scm/resourceGroup/context": [
+        {
+          "command": "antigravity.openAllChanges",
+          "when": "scmProvider == antigravity",
+          "group": "inline@1"
+        },
+        {
+          "command": "antigravity.keepAll",
+          "when": "scmProvider == antigravity",
+          "group": "inline@2"
+        },
+        {
+          "command": "antigravity.undoAll",
+          "when": "scmProvider == antigravity",
+          "group": "1_modification@1"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "antigravity.keepFile",
+          "when": "scmProvider == antigravity",
+          "group": "inline@1"
+        },
+        {
+          "command": "antigravity.undoFile",
+          "when": "scmProvider == antigravity",
+          "group": "inline@2"
+        },
+        {
+          "command": "antigravity.openFileDiff",
+          "when": "scmProvider == antigravity",
+          "group": "navigation@1"
+        },
+        {
+          "command": "antigravity.openChangedFile",
+          "when": "scmProvider == antigravity",
+          "group": "navigation@2"
+        },
+        {
+          "command": "antigravity.keepFile",
+          "when": "scmProvider == antigravity",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "antigravity.undoFile",
+          "when": "scmProvider == antigravity",
+          "group": "1_modification@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "antigravity.showLiveProgress",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "antigravity.openAllChanges",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "antigravity.showOutput",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "antigravity.refreshRuns",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "antigravity.showLiveProgress",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "inline@1"
+        },
+        {
+          "command": "antigravity.openRunChanges",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\.[^.]+\\.withChanges\\./",
+          "group": "inline@2"
+        },
+        {
+          "command": "antigravity.openBrief",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\..*\\.withBrief$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "antigravity.cancelRun",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\.cancellable\\./",
+          "group": "inline@4"
+        },
+        {
+          "command": "antigravity.showLiveProgress",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "1_open@1"
+        },
+        {
+          "command": "antigravity.openRunChanges",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\.[^.]+\\.withChanges\\./",
+          "group": "1_open@2"
+        },
+        {
+          "command": "antigravity.selectRunChanges",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "1_open@3"
+        },
+        {
+          "command": "antigravity.openBrief",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "1_open@4"
+        },
+        {
+          "command": "antigravity.openResponse",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "1_open@5"
+        },
+        {
+          "command": "antigravity.openRunDir",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\./",
+          "group": "1_open@6"
+        },
+        {
+          "command": "antigravity.cancelRun",
+          "when": "view == antigravity.runsView && viewItem =~ /^agyRun\\.cancellable\\./",
+          "group": "2_control@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "%config.title%",
+      "properties": {
+        "antigravityBridge.liveProgress.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.liveProgress.autoOpen%"
+        },
+        "antigravity.liveProgress.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.legacyLiveProgress.autoOpen%",
+          "deprecationMessage": "%config.legacyLiveProgress.autoOpen.deprecation%"
+        },
+        "antigravityBridge.runnerScriptPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.runnerScriptPath%"
+        },
+        "antigravityBridge.runsDir": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.runsDir%"
+        },
+        "antigravityBridge.notifications.onRunFinished": {
+          "type": "string",
+          "enum": [
+            "problems",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "%config.notifications.onRunFinished.problems%",
+            "%config.notifications.onRunFinished.always%",
+            "%config.notifications.onRunFinished.never%"
+          ],
+          "default": "problems",
+          "scope": "application",
+          "description": "%config.notifications.onRunFinished%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "node scripts/build.js",
+    "vscode:prepublish": "node scripts/build.js",
+    "test": "node scripts/build.js && node scripts/test.js",
+    "package": "node scripts/package.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.7.0"
+  }
+}
