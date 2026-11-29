@@ -1,6 +1,6 @@
 # Architecture & Design
 
-**Antigravity Bridge (`local.antigravity-bridge`)** is an unofficial, zero-dependency VS Code extension built strictly on **100% Stable VS Code APIs** (`engines.vscode: "^1.100.0"`, no `enabledApiProposals`). It contributes the `/gemini` Agent Skill (`contributes.chatSkills`, VS Code ≥ 1.109), bundles a portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) for local Google Antigravity CLI (`agy`) runs, monitors any run directory following the [Run Directory Protocol](RUN-DIRECTORY-PROTOCOL.md), and provides per-run Live Progress webviews, Activity Bar monitoring, Source Control QuickDiff review, built-in pure-Node SHA-256 Keep/Undo, and quiet workspace-scoped finish notifications with built-in English and Simplified Chinese l10n.
+**Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** is an unofficial, zero-dependency VS Code extension built strictly on **100% Stable VS Code APIs** (`engines.vscode: "^1.100.0"`, no `enabledApiProposals`). It contributes the `/gemini` Agent Skill (`contributes.chatSkills`, VS Code ≥ 1.109), bundles a portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) for local Google Antigravity CLI (`agy`) runs, monitors any run directory following the [Run Directory Protocol](RUN-DIRECTORY-PROTOCOL.md), and provides per-run Live Progress webviews, Activity Bar monitoring, Source Control QuickDiff review, built-in pure-Node SHA-256 Keep/Undo, and quiet workspace-scoped finish notifications with built-in English and Simplified Chinese l10n.
 
 ---
 

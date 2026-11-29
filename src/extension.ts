@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { AntigravityBaselineContentProvider, BASELINE_SCHEME } from './baselineProvider';
 import { checkForNewerInstalledVersion } from './core/extensionVersionCheck';
 import { setCoreTranslator } from './core/l10n';
+import { findLegacyInstalls } from './core/legacyMigration';
 import { RunCommandArg } from './core/runTreeState';
 import {
   checkAntigravitySetupCommand,
@@ -22,7 +23,8 @@ function createOutdatedHostWatcher(
   const pkg = context.extension?.packageJSON as { version?: unknown } | undefined;
   const runningVersion = typeof pkg?.version === 'string' ? pkg.version : '';
   const extensionPath = context.extensionPath || '';
-  if (!runningVersion || !extensionPath) {
+  const extensionId = context.extension?.id || '';
+  if (!runningVersion || !extensionPath || !extensionId) {
     return { dispose: () => undefined };
   }
 
@@ -46,7 +48,7 @@ function createOutdatedHostWatcher(
       }
       lastCheckedMtimeMs = statMtime;
 
-      const res = checkForNewerInstalledVersion(runningVersion, extensionPath);
+      const res = checkForNewerInstalledVersion(runningVersion, extensionPath, extensionId);
       if (!res.outdated || !res.installedVersion) {
         return;
       }
@@ -55,7 +57,7 @@ function createOutdatedHostWatcher(
       }
       warnedVersion = res.installedVersion;
       output.appendLine(
-        `[VersionCheck] This window is running outdated local.antigravity-bridge@${res.runningVersion} while ${res.installedVersion} is installed; reload window to apply updates.`,
+        `[VersionCheck] This window is running outdated ${extensionId}@${res.runningVersion} while ${res.installedVersion} is installed; reload window to apply updates.`,
       );
       if (!statusBarItem) {
         statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 49);
@@ -87,13 +89,57 @@ function createOutdatedHostWatcher(
   };
 }
 
+/**
+ * The Marketplace build replaces the side-loaded `local.antigravity-bridge`. Both register the same
+ * commands and views, so while the old copy is still enabled this one stays inactive, uninstalls it
+ * and asks for one reload.
+ */
+async function retireLegacyExtensions(legacyIds: string[], output: vscode.OutputChannel): Promise<void> {
+  const failed: string[] = [];
+  for (const id of legacyIds) {
+    try {
+      await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', id);
+      output.appendLine(`[Migration] Uninstalled legacy extension ${id}.`);
+    } catch (err) {
+      failed.push(id);
+      const detail = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[Migration] Could not uninstall legacy extension ${id}: ${detail}`);
+    }
+  }
+  if (failed.length > 0) {
+    void vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        'Antigravity Bridge is now installed from the Marketplace. Please uninstall the old copy ({0}) and reload the window.',
+        failed.join(', '),
+      ),
+    );
+    return;
+  }
+  const reload = vscode.l10n.t('Reload Window');
+  const choice = await vscode.window.showInformationMessage(
+    vscode.l10n.t('Antigravity Bridge now updates from the Marketplace. The old side-loaded copy was removed; reload to finish.'),
+    reload,
+  );
+  if (choice === reload) {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   setCoreTranslator((message, ...args) => vscode.l10n.t(message, ...args));
 
   const output = vscode.window.createOutputChannel('Antigravity Progress');
+  context.subscriptions.push(output);
   const pkg = context.extension?.packageJSON as { version?: unknown } | undefined;
   const runningVersion = typeof pkg?.version === 'string' ? pkg.version : 'unknown';
   output.appendLine(`[AntigravityBridge] Activated v${runningVersion} (${context.extensionPath || 'unknown-path'})`);
+
+  const legacyIds = findLegacyInstalls(context.extension?.id ?? '', id => vscode.extensions.getExtension(id) !== undefined);
+  if (legacyIds.length > 0) {
+    output.appendLine(`[Migration] Legacy ${legacyIds.join(', ')} is still enabled; staying inactive until it is removed.`);
+    void retireLegacyExtensions(legacyIds, output);
+    return;
+  }
 
   const legacyAcpRunsDir = path.join(context.globalStorageUri.fsPath, 'acp-runs');
 
@@ -109,7 +155,6 @@ export function activate(context: vscode.ExtensionContext): void {
   runMonitor.attachTreeView(treeView);
 
   context.subscriptions.push(
-    output,
     outdatedWatcher,
     baselineProvider,
     scmController,
@@ -190,6 +235,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('antigravity.exportSkill', async () => {
       await exportGeminiSkillCommand(context, output);
+    }),
+    vscode.commands.registerCommand('antigravity.openSettings', async () => {
+      await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`);
     }),
   );
 

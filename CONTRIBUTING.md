@@ -20,7 +20,7 @@ npm test
 npm run package
 ```
 
-`npm run package` outputs `dist/antigravity-bridge-<version>.vsix`.
+`npm run package` outputs `dist/antigravity-vscode-bridge-<version>.vsix`.
 
 ## Architecture & coding rules
 
@@ -30,7 +30,7 @@ npm run package
 2. **Keep `src/core/` free of `vscode` imports:**
    - Parsing, workspace ownership, tree fingerprinting, timeline modeling, panel reuse selection, snapshot diffing, notification classification, and toast deduplication belong in `src/core/*.ts` so they remain directly testable under `node --test` without an Electron host.
 3. **Preserve extension identity & non-disruptive UX:**
-   - Keep `"publisher": "local"` and `"name": "antigravity-bridge"` so existing local VSIX installations upgrade in place.
+   - Keep `"publisher": "MusingZone"` and `"name": "antigravity-vscode-bridge"`: the extension ID `MusingZone.antigravity-vscode-bridge` is how the Marketplace delivers updates. Never rename command, view or setting IDs without a migration.
    - Never steal editor focus during background refreshes or auto-open transitions (`preserveFocus: true`, respecting `getActiveViewColumn()`), and keep routine completions silent under `"problems"` mode.
 4. **Tests & privacy hygiene required:**
    - Run `npm test` and `npm run package` before opening a PR.

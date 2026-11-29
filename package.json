@@ -1,10 +1,9 @@
 {
-  "name": "antigravity-bridge",
-  "displayName": "Antigravity Bridge",
+  "name": "antigravity-vscode-bridge",
+  "displayName": "Antigravity Bridge — Antigravity CLI Integration for VS Code",
   "description": "%description%",
-  "version": "0.3.1",
-  "publisher": "local",
-  "private": true,
+  "version": "0.4.0",
+  "publisher": "MusingZone",
   "license": "MIT",
   "l10n": "./l10n",
   "author": "MusingZone <musingzone@gmail.com>",
@@ -17,22 +16,44 @@
   },
   "homepage": "https://github.com/MusingZone/antigravity-vscode-bridge#readme",
   "keywords": [
-    "vscode-extension",
     "antigravity",
+    "google antigravity",
+    "antigravity cli",
+    "antigravity vscode",
+    "agy",
+    "gemini",
+    "gemini cli",
+    "gemini agent",
+    "gemini code assist",
+    "vscode",
+    "vs code",
+    "cli",
+    "integration",
+    "bridge",
+    "ai agent",
+    "coding agent",
+    "agentic",
     "copilot",
-    "ai-agent",
-    "scm",
-    "diff",
-    "live-progress",
-    "code-review"
+    "copilot chat",
+    "agent skill",
+    "delegate",
+    "live progress",
+    "diff review",
+    "code review",
+    "keep undo"
   ],
   "engines": {
     "vscode": "^1.100.0"
   },
   "categories": [
-    "SCM Providers",
-    "Other"
+    "AI",
+    "Chat",
+    "SCM Providers"
   ],
+  "galleryBanner": {
+    "color": "#0f172a",
+    "theme": "dark"
+  },
   "icon": "media/icon.png",
   "main": "./out/extension.js",
   "activationEvents": [
@@ -199,6 +220,12 @@
         "title": "%command.exportSkill%",
         "category": "%command.category%",
         "icon": "$(export)"
+      },
+      {
+        "command": "antigravity.openSettings",
+        "title": "%command.openSettings%",
+        "category": "%command.category%",
+        "icon": "$(gear)"
       }
     ],
     "menus": {
@@ -298,6 +325,11 @@
           "command": "antigravity.refreshRuns",
           "when": "view == antigravity.runsView",
           "group": "navigation@4"
+        },
+        {
+          "command": "antigravity.openSettings",
+          "when": "view == antigravity.runsView",
+          "group": "navigation@5"
         },
         {
           "command": "antigravity.checkSetup",

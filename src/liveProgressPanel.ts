@@ -764,13 +764,13 @@ export function buildLiveProgressHtml(
     }
 
     .header {
-      padding: 12px 16px 10px;
+      padding: 14px 16px 12px;
       border-bottom: 1px solid var(--border);
       background: var(--panel-bg);
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
 
     .header-main {
@@ -869,8 +869,8 @@ export function buildLiveProgressHtml(
       white-space: nowrap;
       padding: 1px 6px;
       border-radius: 3px;
-      background: color-mix(in srgb, var(--fg) 10%, transparent);
-      color: var(--fg);
+      background: color-mix(in srgb, var(--fg) 6%, transparent);
+      color: var(--muted);
       user-select: all;
     }
     .sub-cwd {
@@ -921,9 +921,9 @@ export function buildLiveProgressHtml(
       font-family: var(--sans);
       font-size: 12px;
       cursor: pointer;
-      border: 1px solid var(--border);
+      border: 1px solid transparent;
       border-radius: 4px;
-      padding: 4px 9px;
+      padding: 4px 10px;
       background: var(--btn-bg);
       color: var(--btn-fg);
       display: inline-flex;
@@ -962,7 +962,7 @@ export function buildLiveProgressHtml(
       gap: 4px;
       padding: 1px 7px;
       border-radius: 4px;
-      background: color-mix(in srgb, var(--fg) 8%, transparent);
+      background: color-mix(in srgb, var(--fg) 6%, transparent);
       color: var(--fg);
       font-family: var(--mono);
       font-size: 11.5px;
@@ -971,7 +971,7 @@ export function buildLiveProgressHtml(
 
     .warnings {
       padding: 7px 16px;
-      background: color-mix(in srgb, var(--err) 14%, transparent);
+      background: color-mix(in srgb, var(--err) 10%, transparent);
       border-bottom: 1px solid color-mix(in srgb, var(--err) 35%, transparent);
       color: var(--err);
       font-size: 12px;
@@ -1125,7 +1125,7 @@ export function buildLiveProgressHtml(
     }
     .event-row.kind-says, .event-row.kind-thought, .event-row.kind-plan {
       border-left-color: var(--purple);
-      background: color-mix(in srgb, var(--purple) 8%, transparent);
+      background: color-mix(in srgb, var(--purple) 6%, transparent);
     }
     .event-row.kind-file_write {
       border-left-color: var(--orange);
@@ -1388,7 +1388,7 @@ export function buildLiveProgressHtml(
         <div id="metrics" class="metrics"></div>
         <div class="actions">
           <button id="btnBrief" type="button" class="hidden" title="${escapeHtml(strings.btnBriefTitle)}">${escapeHtml(strings.btnBrief)}</button>
-          <button id="btnResponse" type="button" class="hidden primary" title="${escapeHtml(strings.btnResponseTitle)}">${escapeHtml(strings.btnResponse)}</button>
+          <button id="btnResponse" type="button" class="hidden" title="${escapeHtml(strings.btnResponseTitle)}">${escapeHtml(strings.btnResponse)}</button>
           <button id="btnChanges" type="button" class="hidden" title="${escapeHtml(strings.btnChangesTitle)}">${escapeHtml(strings.btnChanges)}</button>
           <button id="btnDir" type="button" title="${escapeHtml(strings.btnDirTitle)}">${escapeHtml(strings.btnDir)}</button>
           <button id="btnCancel" type="button" class="hidden danger" title="${escapeHtml(strings.btnCancelTitle)}">${escapeHtml(strings.btnCancel)}</button>

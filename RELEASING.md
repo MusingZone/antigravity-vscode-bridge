@@ -1,44 +1,38 @@
 # Releasing Antigravity Bridge
 
-Checklist for building and cutting a tagged GitHub release of `MusingZone/antigravity-vscode-bridge`.
+Maintainer checklist for `MusingZone.antigravity-vscode-bridge`. A pushed `v*` tag does the rest: the [Release workflow](.github/workflows/release.yml) runs the 3-OS tests, builds the VSIX, attaches it to a GitHub release and publishes it to the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge). Installed copies then update through VS Code itself.
 
-> **Publisher ID note:** `package.json` intentionally keeps `"publisher": "local"` so the extension ID remains `local.antigravity-bridge` for side-loaded VSIX installations without breaking existing local setups or `globalState` history. Releases are distributed as `.vsix` assets on GitHub Releases rather than published to the Visual Studio Marketplace.
+## One-time setup
 
-## Versioning rules
+1. **Publisher:** `MusingZone` on <https://marketplace.visualstudio.com/manage>. It must equal `"publisher"` in `package.json`.
+2. **Trusted Publishing** (no stored token): on the publisher page, **Trusted Publishing → Create** with
+   - Repository owner `MusingZone`, repository `antigravity-vscode-bridge`, workflow `release.yml`, environment empty.
 
-This project follows [Semantic Versioning](https://semver.org/):
+   `release.yml` already has `id-token: write` and runs `vsce publish --oidc`. See the [official guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace).
 
-- **Patch (`0.2.x`):** Bug fixes, transient file-lock/polling hardening, UI layout polish, notification tuning, or documentation updates.
-- **Minor (`0.x.0`):** New views, commands, settings, or backward-compatible additions to the [Run Directory Protocol](docs/RUN-DIRECTORY-PROTOCOL.md).
-- **Major (`x.0.0`):** Breaking changes to settings keys, command IDs, or run-directory schema requirements.
+## Versioning
 
-## Pre-release checklist
+[Semantic Versioning](https://semver.org/): patch for fixes and polish, minor for new commands, views, settings or backward-compatible [Run Directory Protocol](docs/RUN-DIRECTORY-PROTOCOL.md) additions, major for breaking IDs or schema. The extension ID, command IDs, view IDs and setting keys are public contracts.
 
-1. Bump `"version"` in `package.json` (for example `npm version patch --no-git-tag-version`).
-2. Move `[Unreleased]` notes into a dated `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`.
-3. Run a clean install, compile, unit test suite, and VSIX build:
+## Release
+
+1. Bump `"version"` in `package.json` and `package-lock.json` (`npm version <x.y.z> --no-git-tag-version`).
+2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`. The workflow uses it as the release notes and fails without it.
+3. Verify locally:
    ```bash
    npm ci
    npm test
    npm run package
+   npx @vscode/vsce ls        # no src/, docs/, out/test/, *.map or private notes
    ```
-4. Inspect the packaged VSIX contents to verify no `src/`, `docs/`, `dist/`, `out/test/`, `.map`, or private notes leaked into the archive:
+4. Install `dist/antigravity-vscode-bridge-x.y.z.vsix` and try it before tagging.
+5. Check that no personal paths, internal hostnames or tokens are staged.
+6. Commit, tag and push as `MusingZone`:
    ```bash
-   npx @vscode/vsce ls
+   git commit -am "Release x.y.z: <headline>"
+   git tag vx.y.z
+   git push origin main vx.y.z
    ```
-5. Compute and record the SHA-256 checksum of `dist/antigravity-bridge-X.Y.Z.vsix`:
-   ```powershell
-   Get-FileHash .\dist\antigravity-bridge-X.Y.Z.vsix -Algorithm SHA256
-   ```
-6. Run a privacy and secret check across tracked files before committing to verify no personal profile paths, cloud-sync folders, internal hostnames, maintainer local notes, or tokens are staged.
-7. Commit, tag, push with the `MusingZone` GitHub account, and attach the `.vsix` to a GitHub Release:
-   ```bash
-   git status
-   git add -p
-   git commit -m "chore: release vX.Y.Z"
-   git push origin main
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
-   gh release create vX.Y.Z dist/antigravity-bridge-X.Y.Z.vsix --title "vX.Y.Z" --notes-from-tag
-   ```
-8. Archive older `.vsix` builds under `dist/archive/` locally (`dist/` is git-ignored).
+7. Watch the run (`gh run watch`). The workflow refuses a tag that differs from `package.json`. The Marketplace listing can lag a few minutes behind a successful publish.
+
+If publishing fails after the GitHub release was created, fix the cause and re-run the workflow: the release step uploads with `--clobber` and `vsce publish --skip-duplicate` ignores versions already published. Never re-use a version number that reached the Marketplace.

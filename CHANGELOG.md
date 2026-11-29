@@ -1,7 +1,21 @@
 # Changelog
 
-All notable changes to **Antigravity Bridge (`local.antigravity-bridge`)** are documented here.
+All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.4.0] - 2026-11-29
+
+First release on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=MusingZone.antigravity-vscode-bridge). Install it from the Extensions view; VS Code keeps it up to date.
+
+### Changed
+- The extension ID is now `MusingZone.antigravity-vscode-bridge` (previously the side-loaded `local.antigravity-bridge`). Settings carry over unchanged. Files you marked **Keep** in earlier runs may show up again once.
+- Releases are published to the Marketplace by the tag workflow (Trusted Publishing, no stored token); the VSIX is still attached to each GitHub release.
+
+- New icon, a cleaner Live Progress panel and a README that walks through the sidebar, Live Progress and Source Control views.
+
+### Added
+- **Open Settings** (gear) button in the **Runs** view title bar, showing only this extension's settings.
+- One-time migration: if the old `local.antigravity-bridge` is still installed, the Marketplace version stays inactive, uninstalls the old copy and asks for one window reload, so the two never run side by side.
 
 ## [0.3.1] - 2026-11-29
 

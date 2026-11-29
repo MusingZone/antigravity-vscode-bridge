@@ -1,0 +1,54 @@
+<!-- Antigravity Bridge marketplace icon source. Rendered to media/icon.png by scripts/screenshots.js with the icon-only flag.
+     Unofficial companion mark: palette and soft mesh gradient are inspired by Google Antigravity; it is not the Google logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a2340"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="128" cy="92" r="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3186ff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#3186ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="span" x1="0" y1="128" x2="0" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#749bff"/>
+      <stop offset="0.45" stop-color="#3186ff"/>
+      <stop offset="1" stop-color="#1f6ae0"/>
+    </linearGradient>
+    <filter id="mesh" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="blur" x="-60%" y="-300%" width="220%" height="700%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="8"/></filter>
+    <clipPath id="tileClip"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
+    <clipPath id="orbClip"><circle cx="128" cy="70" r="29"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8" y="8" width="240" height="240" fill="url(#aura)" clip-path="url(#tileClip)"/>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2"/>
+
+  <g transform="translate(0 10)">
+  <!-- glow pad on the crown -->
+  <ellipse cx="128" cy="123" rx="24" ry="4.5" fill="#3186ff" fill-opacity="0.55" filter="url(#blur)"/>
+
+  <!-- levitating orb with a soft four-colour mesh -->
+  <circle cx="128" cy="70" r="34" fill="#3186ff" fill-opacity="0.45" filter="url(#glow)"/>
+  <g clip-path="url(#orbClip)">
+    <rect x="90" y="34" width="80" height="80" fill="#3186ff"/>
+    <g filter="url(#mesh)">
+      <ellipse cx="108" cy="48" rx="22" ry="18" fill="#00b95c"/>
+      <ellipse cx="128" cy="38" rx="20" ry="14" fill="#fbbc04"/>
+      <ellipse cx="152" cy="52" rx="20" ry="18" fill="#fc413d"/>
+      <ellipse cx="128" cy="94" rx="34" ry="18" fill="#3186ff"/>
+    </g>
+  </g>
+  <ellipse cx="118" cy="58" rx="9" ry="5.5" fill="#ffffff" fill-opacity="0.45" transform="rotate(-32 118 58)"/>
+
+  <!-- deck whose ends are code brackets: the bridge lands in the editor -->
+  <g fill="none" stroke="#dbe7ff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M46 146L22 174L46 202M210 146L234 174L210 202" stroke-width="11"/>
+    <path d="M40 174H216" stroke-width="9"/>
+    <path d="M92 174V156M128 174V150M164 174V156" stroke-width="5" stroke-opacity="0.55"/>
+  </g>
+  <!-- flowing arch springing from the deck -->
+  <path fill="url(#span)" d="M48 178C48 173 51 171 56 169C88 157 96 128 128 128C160 128 168 157 200 169C205 171 208 173 208 178C208 184 201 185 194 182C164 170 156 144 128 144C100 144 92 170 62 182C55 185 48 184 48 178Z"/>
+  </g>
+</svg>

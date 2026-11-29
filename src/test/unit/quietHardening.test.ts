@@ -9,6 +9,7 @@ import {
   checkForNewerInstalledVersion,
   compareSemver,
 } from '../../core/extensionVersionCheck';
+import { findLegacyInstalls } from '../../core/legacyMigration';
 import {
   GlobalStateLike,
   NOTIFIED_TOASTS_STATE_KEY,
@@ -325,40 +326,50 @@ describe('v0.2.7 quiet hardening: partial summaries, cancel markers, dedupe, coa
 
     const tmpExtRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-extver-'));
     try {
-      const runningExtDir = path.join(tmpExtRoot, 'local.antigravity-bridge-0.2.7');
+      const EXT_ID = 'MusingZone.antigravity-vscode-bridge';
+      const runningExtDir = path.join(tmpExtRoot, 'musingzone.antigravity-vscode-bridge-0.2.7');
       fs.mkdirSync(runningExtDir, { recursive: true });
 
       // No extensions.json (dev host) -> never outdated
-      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir).outdated, false);
+      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir, EXT_ID).outdated, false);
 
       // Same version in extensions.json -> not outdated
       fs.writeFileSync(
         path.join(tmpExtRoot, 'extensions.json'),
-        JSON.stringify([{ identifier: { id: 'local.antigravity-bridge' }, version: '0.2.7' }]),
+        JSON.stringify([{ identifier: { id: 'musingzone.antigravity-vscode-bridge' }, version: '0.2.7' }]),
         'utf8',
       );
-      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir).outdated, false);
+      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir, EXT_ID).outdated, false);
 
       // Newer version installed in extensions.json -> outdated: true
       fs.writeFileSync(
         path.join(tmpExtRoot, 'extensions.json'),
-        JSON.stringify([{ identifier: { id: 'local.antigravity-bridge' }, version: '0.2.8' }]),
+        JSON.stringify([{ identifier: { id: 'musingzone.antigravity-vscode-bridge' }, version: '0.2.8' }]),
         'utf8',
       );
-      const res = checkForNewerInstalledVersion('0.2.7', runningExtDir);
+      const res = checkForNewerInstalledVersion('0.2.7', runningExtDir, EXT_ID);
       assert.equal(res.outdated, true);
       assert.equal(res.installedVersion, '0.2.8');
 
       // Rolled back to older version -> not outdated
       fs.writeFileSync(
         path.join(tmpExtRoot, 'extensions.json'),
-        JSON.stringify([{ identifier: { id: 'local.antigravity-bridge' }, version: '0.2.6' }]),
+        JSON.stringify([{ identifier: { id: 'musingzone.antigravity-vscode-bridge' }, version: '0.2.6' }]),
         'utf8',
       );
-      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir).outdated, false);
+      assert.equal(checkForNewerInstalledVersion('0.2.7', runningExtDir, EXT_ID).outdated, false);
     } finally {
       fs.rmSync(tmpExtRoot, { recursive: true, force: true });
     }
+  });
+
+  it('Marketplace build yields to a still-enabled side-loaded local.antigravity-bridge, but never to itself', () => {
+    const installed = new Set(['local.antigravity-bridge']);
+    const isInstalled = (id: string) => installed.has(id);
+    assert.deepEqual(findLegacyInstalls('MusingZone.antigravity-vscode-bridge', isInstalled), ['local.antigravity-bridge']);
+    assert.deepEqual(findLegacyInstalls('LOCAL.antigravity-bridge', isInstalled), []);
+    installed.clear();
+    assert.deepEqual(findLegacyInstalls('MusingZone.antigravity-vscode-bridge', isInstalled), []);
   });
 
   it('RunMonitorController end-to-end: settle grace suppresses partial-summary false errors, coalesces concurrent problem toasts, dedupes across 2 windows, suppresses startup backlog, and logs diagnostics', async () => {

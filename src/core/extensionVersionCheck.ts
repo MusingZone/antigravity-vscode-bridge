@@ -72,7 +72,7 @@ export function compareSemver(a: string, b: string): number {
  */
 export function readInstalledExtensionVersion(
   extensionsRootDir: string,
-  extensionId = 'local.antigravity-bridge',
+  extensionId: string,
 ): { version: string | null; mtimeMs: number | null } {
   if (!extensionsRootDir) {
     return { version: null, mtimeMs: null };
@@ -108,7 +108,7 @@ export function readInstalledExtensionVersion(
 
 /**
  * Checks whether VS Code's `extensions.json` next to `extensionPath` points to a newer version
- * of `local.antigravity-bridge` than the currently loaded extension host's `runningVersion`.
+ * of `extensionId` than the currently loaded extension host's `runningVersion`.
  *
  * Cheap and safe: returns `outdated: false` in Extension Development Host / source checkouts
  * where `extensions.json` does not exist.
@@ -116,7 +116,7 @@ export function readInstalledExtensionVersion(
 export function checkForNewerInstalledVersion(
   runningVersion: string,
   extensionPath: string,
-  extensionId = 'local.antigravity-bridge',
+  extensionId: string,
 ): VersionCheckResult {
   if (!runningVersion || !extensionPath) {
     return {

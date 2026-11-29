@@ -278,5 +278,8 @@
   "{0} unreviewed file changes": "{0} 处未审阅文件变更",
   "{0} · live": "{0} · 运行中",
   "{0}, and more": "{0} 等",
-  "↓ Jump to latest": "↓ 跳到最新"
+  "↓ Jump to latest": "↓ 跳到最新",
+  "Antigravity Bridge is now installed from the Marketplace. Please uninstall the old copy ({0}) and reload the window.": "Antigravity Bridge 现已从扩展市场安装。请卸载旧版本（{0}）并重新加载窗口。",
+  "Reload Window": "重新加载窗口",
+  "Antigravity Bridge now updates from the Marketplace. The old side-loaded copy was removed; reload to finish.": "Antigravity Bridge 现由扩展市场自动更新，旧的本地安装版本已移除。重新加载窗口即可完成迁移。"
 }

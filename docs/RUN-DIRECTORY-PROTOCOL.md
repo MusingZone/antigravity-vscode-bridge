@@ -1,6 +1,6 @@
 # Run Directory Protocol Specification
 
-**Antigravity Bridge (`local.antigravity-bridge`)** monitors a local directory of structured per-run folders produced by its bundled portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) or any external wrapper script implementing this specification.
+**Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** monitors a local directory of structured per-run folders produced by its bundled portable Node.js runner (`skills/gemini/scripts/agy-bridge-runner.mjs`) or any external wrapper script implementing this specification.
 
 This specification documents the exact filesystem contract implemented in `src/core/paths.ts`, `src/core/runParser.ts`, `src/core/workspaceOwnership.ts`, `src/core/liveProgressModel.ts`, `src/core/notificationPolicy.ts`, `src/core/notificationDedupe.ts`, `src/core/snapshot.ts`, `src/core/builtInRevert.ts`, and `src/core/revertRunner.ts` so any custom wrapper can integrate cleanly.
 

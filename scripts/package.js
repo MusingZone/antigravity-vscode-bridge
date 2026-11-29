@@ -1,4 +1,4 @@
-// Packages the extension VSIX into dist/antigravity-bridge-<version>.vsix using
+// Packages the extension VSIX into dist/antigravity-vscode-bridge-<version>.vsix using
 // local ./node_modules/@vscode/vsce, AGY_BRIDGE_DEPS, or npx fallback.
 'use strict';
 
