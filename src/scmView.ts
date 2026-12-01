@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { AntigravityBaselineContentProvider, buildBaselineUri } from './baselineProvider';
 import { openFileWithFallback } from './core/fileOpenStrategy';
-import { ChangesDoc, FileChangeItem, ParsedRun, safeReadJson } from './core/runParser';
+import { ChangesDoc, FileChangeItem, ParsedRun, parseRunDirectory, safeReadJson } from './core/runParser';
 import { formatRevertRefusalMessage, invokeAgyRevert } from './core/revertRunner';
 import {
   BaselineManifest,
@@ -24,6 +24,19 @@ export interface AgyResourceState extends vscode.SourceControlResourceState {
   readonly changeKind: 'added' | 'modified' | 'deleted';
   readonly leftUri: vscode.Uri;
   readonly rightUri: vscode.Uri;
+}
+
+export interface RunChangeReviewFile {
+  readonly relPath: string;
+  readonly changeKind: 'added' | 'modified' | 'deleted';
+  readonly accepted: boolean;
+}
+
+export interface RunChangeReviewSummary {
+  readonly unacceptedCount: number;
+  readonly acceptedCount: number;
+  readonly totalCount: number;
+  readonly files: RunChangeReviewFile[];
 }
 
 function normFsKey(fsPath: string): string {
@@ -117,6 +130,111 @@ export class AntigravityScmController implements vscode.QuickDiffProvider, vscod
       this.pinnedRunId = run.runId;
     }
     this.applyRun(run);
+  }
+
+  /**
+   * Explicitly scopes SCM, QuickDiff gutters, and live change counts to one exact run
+   * (or clears everything when `run` is null). Used by Agents Window to enforce strict
+   * per-chat isolation without workspace-folder cross-chat bleeding.
+   */
+  public syncExplicitRun(run: ParsedRun | null, options?: { refreshIfSame?: boolean }): void {
+    this.pinnedRunId = null;
+    if (!run) {
+      this.clearView();
+      return;
+    }
+    const sameRun =
+      this.currentRun !== null &&
+      normFsKey(this.currentRun.runDir) === normFsKey(run.runDir) &&
+      this.currentRun.alive === run.alive &&
+      this.currentRun.hasChangesJson === run.hasChangesJson &&
+      this.currentRun.status === run.status;
+    if (sameRun && !options?.refreshIfSame) {
+      this.currentRun = run;
+      return;
+    }
+    this.applyRun(run);
+  }
+
+  /**
+   * Returns a read-only summary of unreviewed vs. kept files for a specific run
+   * (supporting both live in-progress runs when currently tracked and finalized runs
+   * with `changes.json`, including workspaceless `--scratch` runs).
+   */
+  public getRunReviewState(run: ParsedRun): RunChangeReviewSummary | null {
+    const doc = this.loadChangesDocForRun(run);
+    if (!doc) {
+      return null;
+    }
+    const acceptedSet = this.getAcceptedSet(run.runId);
+    const files: RunChangeReviewFile[] = [];
+    for (const item of doc.modified ?? []) {
+      files.push({ relPath: item.path, changeKind: 'modified', accepted: acceptedSet.has(item.path) });
+    }
+    for (const item of doc.added ?? []) {
+      files.push({ relPath: item.path, changeKind: 'added', accepted: acceptedSet.has(item.path) });
+    }
+    for (const item of doc.deleted ?? []) {
+      files.push({ relPath: item.path, changeKind: 'deleted', accepted: acceptedSet.has(item.path) });
+    }
+    if (files.length === 0) {
+      return null;
+    }
+    let acceptedCount = 0;
+    for (const f of files) {
+      if (f.accepted) {
+        acceptedCount += 1;
+      }
+    }
+    return {
+      unacceptedCount: files.length - acceptedCount,
+      acceptedCount,
+      totalCount: files.length,
+      files,
+    };
+  }
+
+  private loadChangesDocForRun(run: ParsedRun): ChangesDoc | null {
+    if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir) && this.currentChanges) {
+      return this.currentChanges;
+    }
+    try {
+      const changesFile = path.join(run.runDir, 'changes.json');
+      if (fs.existsSync(changesFile)) {
+        return safeReadJson<ChangesDoc>(changesFile);
+      }
+    } catch {
+      // Ignore transient read errors
+    }
+    return null;
+  }
+
+  private computeUnacceptedFilesForRun(run: ParsedRun): string[] | undefined {
+    if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir) && this.currentChanges) {
+      return Array.from(this.statesByRelPath.keys());
+    }
+    const doc = this.loadChangesDocForRun(run);
+    const accepted = this.getAcceptedSet(run.runId);
+    if (doc) {
+      const all: string[] = [];
+      for (const item of doc.modified ?? []) {
+        if (!accepted.has(item.path)) {
+          all.push(item.path);
+        }
+      }
+      for (const item of doc.added ?? []) {
+        if (!accepted.has(item.path)) {
+          all.push(item.path);
+        }
+      }
+      for (const item of doc.deleted ?? []) {
+        if (!accepted.has(item.path)) {
+          all.push(item.path);
+        }
+      }
+      return all;
+    }
+    return accepted.size === 0 ? undefined : [];
   }
 
   /**
@@ -506,30 +624,124 @@ export class AntigravityScmController implements vscode.QuickDiffProvider, vscod
     this.rebuildResourceGroups();
   }
 
-  public async keepAll(): Promise<void> {
-    if (!this.currentRun) {
+  public async keepAll(targetRun?: ParsedRun): Promise<void> {
+    const run = targetRun ?? this.currentRun;
+    if (!run) {
       return;
     }
-    const allPaths = Array.from(this.statesByRelPath.keys());
-    if (allPaths.length === 0) {
+    const unaccepted = this.computeUnacceptedFilesForRun(run) ?? [];
+    if (unaccepted.length === 0) {
       return;
     }
-    await this.addAcceptedPaths(this.currentRun.runId, allPaths);
-    this.rebuildResourceGroups();
+    await this.addAcceptedPaths(run.runId, unaccepted);
+    if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir)) {
+      this.rebuildResourceGroups();
+    } else {
+      this.onDidUpdateEmitter.fire();
+    }
     void vscode.window.setStatusBarMessage(
-      vscode.l10n.t('AGY: Kept {0} change(s) for {1}.', allPaths.length, this.currentRun.runId),
+      vscode.l10n.t('AGY: Kept {0} change(s) for {1}.', unaccepted.length, run.runId),
       4000,
     );
   }
 
-  public async restoreDismissedChanges(): Promise<void> {
-    if (!this.currentRun) {
+  public async restoreDismissedChanges(targetRun?: ParsedRun): Promise<void> {
+    const run = targetRun ?? this.currentRun;
+    if (!run) {
       return;
     }
     const store = this.readAcceptedStore();
-    delete store[this.currentRun.runId];
+    delete store[run.runId];
     await this.context.globalState.update(ACCEPTED_STATE_KEY, store);
-    this.rebuildResourceGroups();
+    if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir)) {
+      this.rebuildResourceGroups();
+    } else {
+      this.onDidUpdateEmitter.fire();
+    }
+  }
+
+  public async openFileDiffByRelPath(run: ParsedRun, relPath: string): Promise<void> {
+    if (!relPath) {
+      return;
+    }
+    if (!this.currentRun || normFsKey(this.currentRun.runDir) !== normFsKey(run.runDir)) {
+      this.syncExplicitRun(run);
+    }
+    const existing = this.statesByRelPath.get(relPath);
+    if (existing) {
+      await this.openFileDiff(existing);
+      return;
+    }
+    // File may already be Kept (accepted): still allow inspecting its diff against baseline
+    const doc = this.loadChangesDocForRun(run);
+    if (!doc) {
+      return;
+    }
+    const cwd = doc.cwd || run.cwd;
+    const findItem = (
+      list: readonly FileChangeItem[] | undefined,
+      kind: 'added' | 'modified' | 'deleted',
+    ): { item: FileChangeItem; kind: 'added' | 'modified' | 'deleted' } | null => {
+      const hit = (list ?? []).find(i => i.path === relPath);
+      return hit ? { item: hit, kind } : null;
+    };
+    const match =
+      findItem(doc.modified, 'modified') ??
+      findItem(doc.added, 'added') ??
+      findItem(doc.deleted, 'deleted');
+    if (!match) {
+      return;
+    }
+    const absFile = path.join(cwd, ...match.item.path.split('/'));
+    const fileUri = vscode.Uri.file(absFile);
+    const leftUri = buildBaselineUri(
+      run.runDir,
+      match.item.path,
+      match.kind === 'added' ? 'added' : match.kind,
+      match.item.baseline_path,
+    );
+    const rightUri =
+      match.kind === 'deleted'
+        ? buildBaselineUri(run.runDir, match.item.path, 'deleted-after')
+        : fileUri;
+    await this.openFileDiff({
+      resourceUri: fileUri,
+      runId: run.runId,
+      runDir: run.runDir,
+      cwd,
+      relPath: match.item.path,
+      changeKind: match.kind,
+      leftUri,
+      rightUri,
+    });
+  }
+
+  public async keepFileByRelPath(run: ParsedRun, relPath: string): Promise<void> {
+    if (!relPath) {
+      return;
+    }
+    await this.addAcceptedPaths(run.runId, [relPath]);
+    if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir)) {
+      this.rebuildResourceGroups();
+    } else {
+      this.onDidUpdateEmitter.fire();
+    }
+  }
+
+  public async undoFileByRelPath(run: ParsedRun, relPath: string): Promise<void> {
+    if (!relPath) {
+      return;
+    }
+    if (run.alive) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          'Run {0} is still running. Wait for it to finish or cancel it before reverting.',
+          run.runId,
+        ),
+      );
+      return;
+    }
+    await this.executeUndo(run, [relPath]);
   }
 
   public async undoFile(arg?: Partial<AgyResourceState> | vscode.Uri): Promise<void> {
@@ -552,12 +764,27 @@ export class AntigravityScmController implements vscode.QuickDiffProvider, vscod
     await this.executeUndo(this.currentRun, [st.relPath]);
   }
 
-  public async undoAll(targetRunDir?: string): Promise<void> {
-    const run =
-      targetRunDir && this.currentRun && normFsKey(targetRunDir) !== normFsKey(this.currentRun.runDir)
-        ? { ...this.currentRun, runDir: targetRunDir, runId: path.basename(targetRunDir), alive: false }
-        : this.currentRun;
+  public async undoAll(target?: string | ParsedRun): Promise<void> {
+    let run: ParsedRun | null = null;
+    if (target && typeof target === 'object') {
+      run = target;
+    } else if (typeof target === 'string' && target.trim()) {
+      const trimmed = target.trim();
+      if (this.currentRun && normFsKey(trimmed) === normFsKey(this.currentRun.runDir)) {
+        run = this.currentRun;
+      } else {
+        // Parse live metadata from disk so workspaceless/unselected runs work even when
+        // `this.currentRun` is null and `run.alive` is NEVER fabricated as false.
+        run = parseRunDirectory(trimmed);
+      }
+    } else {
+      run = this.currentRun;
+    }
+
     if (!run) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t('No Antigravity run selected.'),
+      );
       return;
     }
     if (run.alive) {
@@ -569,9 +796,10 @@ export class AntigravityScmController implements vscode.QuickDiffProvider, vscod
       );
       return;
     }
-    const filesToUndo =
-      targetRunDir ? undefined : Array.from(this.statesByRelPath.keys());
-    if (filesToUndo && filesToUndo.length === 0) {
+
+    // Always honor Kept (`accepted`) files for `run`, even when an explicit runDir/run was passed.
+    const filesToUndo = this.computeUnacceptedFilesForRun(run);
+    if (filesToUndo !== undefined && filesToUndo.length === 0) {
       void vscode.window.showInformationMessage(
         vscode.l10n.t('No unreviewed changes left to undo in this run.'),
       );
@@ -594,7 +822,11 @@ export class AntigravityScmController implements vscode.QuickDiffProvider, vscod
       if (result.status === 'ok') {
         const revertedPaths = result.reverted.map(r => r.path);
         await this.addAcceptedPaths(run.runId, revertedPaths);
-        this.rebuildResourceGroups();
+        if (this.currentRun && normFsKey(this.currentRun.runDir) === normFsKey(run.runDir)) {
+          this.rebuildResourceGroups();
+        } else {
+          this.onDidUpdateEmitter.fire();
+        }
         this.output.appendLine(
           `[Revert ${run.runId}] Reverted ${revertedPaths.length} file(s): ${revertedPaths.join(', ')}`,
         );

@@ -3,6 +3,38 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.0] - 2026-12-01
+
+Brings Antigravity Bridge's live progress, read-only task terminal, and diff/Keep/Undo workflow into the **VS Code Agents Window** with strict per-chat task following and isolation, using 100% stable VS Code APIs (`capabilities.agentsWindow.supported: true`).
+
+### Added
+- **VS Code Agents Window support (`capabilities.agentsWindow.supported: true`)**: automatically activates in Agents Window (`agent-sessions.code-workspace`) without proposed APIs, while preserving full Editor mode behavior unchanged.
+- **Discoverable Agents Window entry points**: new commands **Open Chat Task View** (`antigravity.openAgentsTaskView`), **Open Chat Task Terminal** (`antigravity.openAgentsTerminal`), and **Switch Tracked Chat…** (`antigravity.selectAgentsChat`), surfaced in `chat/input/status`, built-in `Sessions` / `Changes` / `Terminal` / `Output` view titles, and the Command Palette.
+- **Automatic per-chat task following (`AgentsWindowController` + `AgentsTaskCoordinator`)**: reads only the current window's own `state.vscdb` and `agent-host.db` in strict `{ readOnly: true }` mode (`node:sqlite`), maps real frontend/backend AHP chat URIs, filters internal subagent/archived rows, survives VS Code's per-session editor working-set swaps without fighting manual closes, supports split-grid pane focus and sticky empty New Chat slots, and offers manual chat pinning plus a per-chat multi-run switcher.
+- **Strict zero-bleed chat↔run association (`src/core/chatRunAssociation.ts`)**: associates runs deterministically by (1) explicit origin-chat protocol metadata (`origin_chat_uri`, `origin_session_uri`, `origin_chat_id`), (2) causal Copilot transcript launch evidence (`--run-id`, launch stdout, `--brief-file`, `--brief` SHA-256), (3) per-chat scratch or `.copilot/(chats|session-state)/<id>` directories, or (4) unambiguous 1-to-1 live launches — never by workspace folder alone.
+- **In-panel Keep/Undo drawer & per-chat SCM/QuickDiff isolation**: Agents Window scopes `Antigravity Changes` SCM/QuickDiff and finish-toast actions strictly to the active chat's selected run (clearing on empty chats) and adds `generation + runId`-guarded Keep All / Undo All / Show Kept and per-file Diff/Keep/Undo controls directly in the Chat Task View.
+- **Chat-following read-only task terminal (`Antigravity Task`)**: extension-owned ANSI `Pseudoterminal` that automatically switches and streams progress for the active chat's verified run.
+- **Run Directory Protocol & bundled runner additions**: added backward-compatible `origin_chat_uri`, `origin_session_uri`, `origin_chat_id`, `brief_file`, and `brief_sha256` fields across `run_meta.json`, `start` progress events, `summary.json`, `agy-bridge-runner.mjs` (`--origin-chat-uri`, `--origin-session-uri`, `--origin-chat-id`), and `/gemini` skill guidance, plus full Simplified Chinese l10n.
+
+### Changed
+- Shared `extractLiveProgressMetaPayload()` across Editor Live Progress and Agents Chat Task View so both render formatted warning summaries, token metrics, and O(Δ) incremental timeline updates without re-serializing all items on each poll tick.
+- Updated `Check Setup (Doctor)` and bilingual README/architecture/protocol documentation to reflect out-of-the-box Agents Window support.
+
+### Fixed
+- Fixed `AntigravityScmController.undoAll()` when `currentRun` is `null` (e.g., workspaceless/unselected runs), prevented explicit target run directories from bypassing the active-run guard, and honored already-kept files during `Undo All`.
+- Fixed 140-character wrapper-truncated file path recovery in Agents Chat Task View links.
+
+### Known Limitations
+- VS Code does not yet expose a stable extension API for the active Agents Window chat; switching between existing chats syncs automatically (~100–400 ms via read-only window state), while switching to an unsent **New Chat** in the *same* workspace folder updates on clicking the New Chat composer toolbar icon, grid-state flush, or sending the first message.
+- UI-initiated **Cancel Run** remains Windows-only.
+
+### 简体中文摘要
+- **正式支持 VS Code Agents 窗口**：声明稳定版 `capabilities.agentsWindow.supported: true`，在 Agents 窗口自动启用，编辑器模式行为保持完全不变。
+- **按对话自动跟随与严格隔离**：新增**打开当前对话任务视图**、**打开当前对话任务终端**与**切换跟踪的对话…**入口（位于对话输入栏状态工具条、内置 Sessions/Changes/Terminal/Output 视图标题栏及命令面板）；仅以只读模式读取当前窗口状态与运行因果证据，切换对话时自动切换对应 Gemini 任务、只读 ANSI 任务终端与 SCM/QuickDiff，严禁跨对话串台。
+- **任务视图内审阅与多运行切换**：支持同对话多运行切换、手动固定对话、`generation + runId` 防误触校验，以及面板内直接 Diff / 保留 / 撤销操作；同步修复 `Undo All` 在未选中运行、运行中保护和已保留文件上的三处边界问题。
+- **运行目录协议向后兼容扩展**：新增 `origin_chat_uri` / `origin_session_uri` / `origin_chat_id` / `brief_file` / `brief_sha256` 元数据及对应内置运行器参数与完整简体中文界面翻译。
+- **已知限制**：因 VS Code 尚未提供稳定的活动对话查询 API，从已有对话切到*同一工作区*尚未发送消息的新对话时，需点击新对话输入栏按钮、等待网格状态落盘或发送首条消息后同步；界面取消运行目前仍仅支持 Windows。
+
 ## [0.4.2] - 2026-11-29
 
 ### Changed

@@ -139,6 +139,30 @@ function isValidRunId(raw) {
   );
 }
 
+function normalizeOptionalString(raw, maxLen = 512) {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+function extractCopilotOriginChatIdFromPath(dirPath) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
+    return null;
+  }
+  const normalized = dirPath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const m = /\/\.copilot\/(?:chats|session-state)\/([A-Za-z0-9][A-Za-z0-9._-]{5,80})(?:\/|$)/i.exec(normalized);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function sha256Text(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
+}
+
 function findAgyCli(explicitPath) {
   const checked = [];
   if (explicitPath && explicitPath.trim()) {
@@ -1228,13 +1252,13 @@ async function cmdRun(args) {
     return 2;
   }
 
+  const resolvedBriefFile = args.briefFile ? expandEnvPath(args.briefFile) : null;
   let briefText = '';
-  if (args.briefFile) {
-    const briefPath = expandEnvPath(args.briefFile);
+  if (resolvedBriefFile) {
     try {
-      briefText = fs.readFileSync(briefPath, 'utf8').trim();
+      briefText = fs.readFileSync(resolvedBriefFile, 'utf8').trim();
     } catch (err) {
-      const msg = `Unable to read --brief-file (${briefPath}): ${err.message}`;
+      const msg = `Unable to read --brief-file (${resolvedBriefFile}): ${err.message}`;
       if (args.json) {
         process.stdout.write(`${JSON.stringify({ status: 'error', code: 'INVALID_BRIEF', detail: msg })}\n`);
       } else {
@@ -1341,6 +1365,12 @@ async function cmdRun(args) {
   };
 
   const requestedModel = args.model || null;
+  const originChatUri = normalizeOptionalString(args.originChatUri ?? process.env.AGY_ORIGIN_CHAT_URI);
+  const originSessionUri = normalizeOptionalString(args.originSessionUri ?? process.env.AGY_ORIGIN_SESSION_URI);
+  const originChatId =
+    normalizeOptionalString(args.originChatId ?? process.env.AGY_ORIGIN_CHAT_ID, 128) ||
+    extractCopilotOriginChatIdFromPath(originCwd);
+  const briefSha256 = sha256Text(briefText);
   const runMeta = {
     run_id: runId,
     run_dir: runDir,
@@ -1348,6 +1378,11 @@ async function cmdRun(args) {
     child_pid: null,
     cwd: targetCwd,
     origin_cwd: originCwd,
+    ...(originChatUri ? { origin_chat_uri: originChatUri } : {}),
+    ...(originSessionUri ? { origin_session_uri: originSessionUri } : {}),
+    ...(originChatId ? { origin_chat_id: originChatId } : {}),
+    ...(resolvedBriefFile ? { brief_file: resolvedBriefFile } : {}),
+    brief_sha256: briefSha256,
     lock_file: null,
     started_at: nowIso(),
     started_epoch: startedEpoch,
@@ -1365,6 +1400,9 @@ async function cmdRun(args) {
     model: requestedModel || undefined,
     cwd: targetCwd,
     origin_cwd: originCwd,
+    origin_chat_uri: originChatUri || undefined,
+    origin_session_uri: originSessionUri || undefined,
+    origin_chat_id: originChatId || undefined,
   });
 
   const warnings = [];
@@ -1665,6 +1703,9 @@ async function cmdRun(args) {
       warnings,
       cwd: targetCwd,
       origin_cwd: originCwd,
+      ...(originChatUri ? { origin_chat_uri: originChatUri } : {}),
+      ...(originSessionUri ? { origin_session_uri: originSessionUri } : {}),
+      ...(originChatId ? { origin_chat_id: originChatId } : {}),
       duration_s: 0,
       tool_steps: 0,
       changes: null,
@@ -1862,6 +1903,9 @@ async function cmdRun(args) {
     warnings,
     cwd: targetCwd,
     origin_cwd: originCwd,
+    ...(originChatUri ? { origin_chat_uri: originChatUri } : {}),
+    ...(originSessionUri ? { origin_session_uri: originSessionUri } : {}),
+    ...(originChatId ? { origin_chat_id: originChatId } : {}),
     duration_s: durationS,
     tool_steps: state.toolSteps,
     changes: changesDoc
@@ -1916,6 +1960,9 @@ function parseCliArgs(argv) {
     switch (tok) {
       case '--cwd': opts.cwd = next(); break;
       case '--origin-workspace': opts.originWorkspace = next(); break;
+      case '--origin-chat-uri': opts.originChatUri = next(); break;
+      case '--origin-session-uri': opts.originSessionUri = next(); break;
+      case '--origin-chat-id': opts.originChatId = next(); break;
       case '--runs-dir': opts.runsDir = next(); break;
       case '--run-id': opts.runId = next(); break;
       case '--cli-path': opts.cliPath = next(); break;
@@ -1960,7 +2007,8 @@ function printHelp() {
     '      Check Node.js, local Antigravity CLI (agy), and watched runs directory.',
     '  run --cwd <dir> (--brief <text> | --brief-file <file>) [options]',
     '      Run a task with local Antigravity CLI (agy) and stream Run Directory Protocol artifacts.',
-    '      Options: --origin-workspace <dir> --runs-dir <dir> --run-id <id> --cli-path <path>',
+    '      Options: --origin-workspace <dir> --origin-chat-uri <uri> --origin-session-uri <uri>',
+    '               --origin-chat-id <id> --runs-dir <dir> --run-id <id> --cli-path <path>',
     '               --model <slug> --effort <lvl> --mode <plan|accept-edits|auto> --sandbox',
     '               --scratch --resume <id> --continue-last --timeout <sec>',
     '               --heartbeat-interval <sec> --no-snapshot --quiet-progress --json',

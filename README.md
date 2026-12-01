@@ -62,12 +62,23 @@ The run's edits appear in **Source Control → Antigravity Changes**, grouped in
 | **Undo** (file or all) | Restores the pre-run content. Each file's SHA-256 must still match what the run wrote; if any file was edited afterwards, nothing changes and **Open Diff** is offered instead. Unavailable while the run is active. |
 
 Only the window that started a run shows it. Routine finishes flash in the status bar; failures and actionable warnings raise one notification.
+
+### 4 · VS Code Agents Window (per-chat task view)
+
+Antigravity Bridge also activates inside the **VS Code Agents Window** (`capabilities.agentsWindow.supported: true`) using stable VS Code APIs only:
+
+- **Discoverable entry points:** click the **Open Chat Task View** icon in the chat composer status toolbar, in the **Sessions / Changes / Terminal / Output** view titles, or run **Antigravity: Open Chat Task View** / **Open Chat Task Terminal** from the Command Palette.
+- **Follows the active chat:** switching chats automatically updates the Live Progress panel and the optional **Antigravity Task** terminal to that chat's associated Gemini run (running or completed), switches cleanly to an empty state when a chat has no task, and offers a per-chat run selector when a chat has multiple runs.
+- **Strict per-chat isolation:** runs are matched via explicit origin-chat metadata, causal Copilot launch evidence (`--run-id`, brief match, launch output), or per-chat scratch directories—never by workspace folder alone. Tasks from other chats are never shown or controlled from the wrong chat. Use **Antigravity: Switch Tracked Chat…** to pin a specific chat or return to automatic following.
+- **Known VS Code Agents Window limits:** Agents Window currently has no Activity Bar, Status Bar, or custom extension sidebar views, and VS Code does not yet expose a stable active-chat API. Switching between existing chats updates automatically (~100–400 ms via read-only window state); switching to an unsent **New Chat** in the *same* workspace folder updates when you click the New Chat toolbar button, when VS Code saves grid state, or as soon as you send the first message.
+
 ## Where you can start a task
 
 | Surface | How |
 | --- | --- |
 | VS Code Chat (1.109+) | `/gemini <task>` |
-| Agents window, Copilot CLI | Run **Antigravity: Export /gemini Skill…** once, then `/gemini <task>` |
+| Agents window | `/gemini <task>` (or **Antigravity: Run Task with Antigravity CLI…**; export once if using standalone Copilot CLI too) |
+| Copilot CLI | Run **Antigravity: Export /gemini Skill…** once, then `/gemini <task>` |
 | Command Palette, **Runs** view | **Antigravity: Run Task with Antigravity CLI…** — pick a workspace, describe the task, choose a permission mode |
 | Your own runner | Write run folders as described in the [Run Directory Protocol](docs/RUN-DIRECTORY-PROTOCOL.md) |
 
@@ -78,7 +89,7 @@ If `agy` is missing, not signed in or blocked, the task stops with a clear error
 
 VS Code's current Chat harness no longer supports extension chat participants (`@name`), so typing `@Gem` opens file suggestions instead. Agent Skills use the `/` menu and work in Chat, the Agents window and Copilot CLI. The skill only runs when you invoke it explicitly.
 
-The Agents window and Copilot CLI do not load third-party extensions, which is why they need the one-time export to `~/.copilot/skills/gemini/` or `.github/skills/gemini/`. In those shells the skill runs the bundled runner with `node`; the **Run Task** command needs no separate Node.js install.
+Terminal Copilot CLI does not load VS Code extensions, which is why it needs the one-time export to `~/.copilot/skills/gemini/` or `.github/skills/gemini/`. In terminal shells the skill runs the bundled runner with `node`; the **Run Task** command needs no separate Node.js install.
 </details>
 
 ## Settings
@@ -121,6 +132,9 @@ All commands start with **Antigravity:** in the Command Palette. The ones you'll
 | Check Setup (Doctor) | `antigravity.checkSetup` |
 | Export /gemini Skill for Agents Window & CLI… | `antigravity.exportSkill` |
 | Show Live Progress | `antigravity.showLiveProgress` |
+| Open Chat Task View (Agents Window) | `antigravity.openAgentsTaskView` |
+| Open Chat Task Terminal (Agents Window) | `antigravity.openAgentsTerminal` |
+| Switch Tracked Chat… (Agents Window) | `antigravity.selectAgentsChat` |
 | Focus Runs Monitor | `antigravity.focusMonitor` |
 | Refresh Runs | `antigravity.refreshRuns` |
 | Review All Changes | `antigravity.openAllChanges` |

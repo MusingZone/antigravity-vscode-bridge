@@ -62,12 +62,23 @@
 | **撤销**（单个或全部） | 恢复到运行前的内容。每个文件的 SHA-256 必须仍与任务写入时一致；只要有一个文件之后被改过，就一个都不动，并提供 **打开对比**。任务运行中不可用。 |
 
 只在发起任务的窗口显示。正常结束只在状态栏闪一下，出错或需要处理的警告才弹一次通知。
+
+### 4 · VS Code Agents 窗口（按对话跟随的任务视图）
+
+Antigravity Bridge 现已支持在 **VS Code Agents 窗口** 中运行（`capabilities.agentsWindow.supported: true`），完全基于稳定版 VS Code API：
+
+- **快捷入口**：点击对话输入栏工具条、**Sessions / Changes / Terminal / Output** 视图标题栏中的 **打开当前对话任务视图** 图标，或在命令面板运行 **Antigravity: 打开当前对话任务视图** / **打开当前对话任务终端**。
+- **随对话自动切换**：在 Agents 窗口中切换对话时，实时进度面板与可选的 **Antigravity 任务** 终端会自动跟随显示对应对话的 Gemini 运行（支持运行中与已完成状态）；未关联任务的对话会清晰显示空状态；同一对话有多次运行时提供确定的运行切换器。
+- **严格的对话隔离**：仅根据显式来源对话元数据、Copilot 启动工具调用的因果证据（`--run-id`、任务书匹配、启动输出）或对话专属 scratch 目录关联运行，绝不仅凭工作区路径猜测，也不会把其他对话的任务误显示或误取消到当前对话。随时可用 **Antigravity: 切换跟踪的对话…** 固定指定对话或恢复自动跟随。
+- **已知 VS Code 限制说明**：当前 VS Code Agents 窗口没有活动栏、状态栏，也不启用自定义扩展侧边栏视图，且尚无稳定的活动对话查询 API。扩展仅以只读模式读取当前窗口的工作区状态实现自动跟随：在已有对话之间切换约 100–400 ms 自动更新；若从已有对话切换到*同一工作区*下尚未发送消息的**新对话**，会在点击新对话输入栏按钮、VS Code 保存网格状态或发送首条消息时更新。
+
 ## 从哪里发起任务
 
 | 入口 | 用法 |
 | --- | --- |
 | VS Code 聊天（1.109+） | `/gemini <任务>` |
-| Agents 窗口、Copilot CLI | 先运行一次 **Antigravity: 导出 /gemini 技能…**，再输入 `/gemini <任务>` |
+| Agents 窗口 | `/gemini <任务>`（或运行 **Antigravity: 使用 Antigravity CLI 运行任务…**；如需同时在终端 Copilot CLI 使用，导出一次技能即可） |
+| Copilot CLI | 先运行一次 **Antigravity: 导出 /gemini 技能…**，再输入 `/gemini <任务>` |
 | 命令面板、**运行记录** 视图 | **Antigravity: 使用 Antigravity CLI 运行任务…**：选工作区、写任务、选权限模式 |
 | 自己的运行器 | 按[运行目录协议](docs/RUN-DIRECTORY-PROTOCOL.md)写出运行目录即可 |
 
@@ -78,7 +89,7 @@
 
 当前 VS Code 聊天已不再支持扩展注册的聊天参与者（`@名称`），输入 `@Gem` 只会弹出文件联想。Agent Skill 走 `/` 菜单，在聊天、Agents 窗口和 Copilot CLI 中都能用，而且只有你明确输入时才会触发。
 
-Agents 窗口和 Copilot CLI 不加载第三方扩展，所以需要先导出一次到 `~/.copilot/skills/gemini/` 或 `.github/skills/gemini/`。这两处的技能用 `node` 运行内置运行器；**运行任务** 命令则不需要另装 Node.js。
+终端 Copilot CLI 不加载 VS Code 扩展，所以需要先导出一次到 `~/.copilot/skills/gemini/` 或 `.github/skills/gemini/`。在终端里技能用 `node` 运行内置运行器；**运行任务** 命令则不需要另装 Node.js。
 </details>
 
 ## 设置
@@ -121,6 +132,9 @@ Agents 窗口和 Copilot CLI 不加载第三方扩展，所以需要先导出一
 | 检查环境（Doctor） | `antigravity.checkSetup` |
 | 导出 /gemini 技能到 Agents 窗口与 CLI… | `antigravity.exportSkill` |
 | 显示实时进度 | `antigravity.showLiveProgress` |
+| 打开当前对话任务视图（Agents 窗口） | `antigravity.openAgentsTaskView` |
+| 打开当前对话任务终端（Agents 窗口） | `antigravity.openAgentsTerminal` |
+| 切换跟踪的对话…（Agents 窗口） | `antigravity.selectAgentsChat` |
 | 聚焦运行监控 | `antigravity.focusMonitor` |
 | 刷新运行列表 | `antigravity.refreshRuns` |
 | 审阅全部变更 | `antigravity.openAllChanges` |

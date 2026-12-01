@@ -88,8 +88,8 @@ export function buildSetupCheckReport(input: SetupCheckInput): SetupCheckReport 
         : `Custom runner script (${customUndoPath} — ${customUndoExists ? 'exists' : 'NOT FOUND'})`
     }`,
     `Default model override: ${defaultModel || '(none — uses agy CLI default)'}`,
-    `Editor Chat /gemini skill (contributes.chatSkills): ${bundledSkillExists ? `OK (${bundledSkillPath})` : `MISSING (${bundledSkillPath})`}`,
-    'Standalone /gemini skill exports (needed for VS Code Agents window & terminal Copilot CLI):',
+    `Bundled /gemini skill (contributes.chatSkills — Editor Chat & Agents Window): ${bundledSkillExists ? `OK (${bundledSkillPath})` : `MISSING (${bundledSkillPath})`}`,
+    'Standalone /gemini skill exports (optional — needed for terminal Copilot CLI):',
   );
   for (const exp of exportedSkills) {
     summaryLines.push(`  - [${exp.scope}] ${exp.skillFile}: ${exp.exists ? 'installed' : 'not exported'}`);
@@ -98,7 +98,8 @@ export function buildSetupCheckReport(input: SetupCheckInput): SetupCheckReport 
     '',
     'Chat surface & configuration notes:',
     '  - VS Code Editor Chat (Copilot harness or Local harness >= 1.109): type `/gemini <task>` (not `@Gem`, which triggers file suggestions in Copilot harness).',
-    '  - VS Code Agents window / Terminal Copilot CLI: run "Antigravity: Export /gemini Skill for Agents Window & CLI" once, then invoke `/gemini <task>`.',
+    '  - VS Code Agents Window: `/gemini <task>` works out of the box via the extension (also use "Antigravity: Open Chat Task View"); export once only if using standalone terminal Copilot CLI too.',
+    '  - Terminal Copilot CLI: run "Antigravity: Export /gemini Skill for Agents Window & CLI" once, then invoke `/gemini <task>`.',
     '  - Without Copilot Chat: run "Antigravity: Run Task with Antigravity CLI" from the Command Palette or Runs view.',
     '  - Shell /gemini runs use AGY_EXE, PATH, or standard install paths (and AGY_RUN_RUNS_DIR / --runs-dir); antigravityBridge.cliPath configures VS Code commands directly.',
   );

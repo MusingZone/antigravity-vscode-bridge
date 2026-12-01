@@ -3,6 +3,7 @@ import * as path from 'path';
 import { t } from './l10n';
 import {
   formatDuration,
+  formatWarningSummary,
   isCriticalWarningCode,
   ParsedRun,
   ProgressRecord,
@@ -1050,6 +1051,89 @@ export function snapshotLiveProgressViewModel(
     currentActivity: run.alive ? resolveCurrentActivity(acc) : null,
     items: acc.items,
     totalRawRecords: acc.totalRawRecords,
+  };
+}
+
+export interface LiveProgressMetaPayload {
+  runId: string;
+  runDir: string;
+  title: string;
+  model: string;
+  requestedModel: string | null;
+  cwd: string;
+  originCwd: string;
+  status: string;
+  statusLabel: string;
+  alive: boolean;
+  startedEpoch: number;
+  elapsedSeconds: number;
+  elapsedLabel: string;
+  hasBrief: boolean;
+  hasResponse: boolean;
+  hasChanges: boolean;
+  canCancel: boolean;
+  changeCounts: { added: number; modified: number; deleted: number; total: number } | null;
+  warnings: Array<{ code: string; summary: string }>;
+  hasCriticalWarning: boolean;
+  stats: LiveProgressStats & {
+    tokensTotalLabel: string | null;
+    tokensInputLabel: string | null;
+    tokensOutputLabel: string | null;
+    tokensThinkingLabel: string | null;
+  };
+  heartbeat: (HeartbeatSnapshot & { tokensTotalLabel: string | null }) | null;
+  currentActivity: string | null;
+  totalRawRecords: number;
+}
+
+/**
+ * Extracts the webview-ready header/metadata payload from a `LiveProgressViewModel`,
+ * formatting warning summaries and token labels while omitting `items` so delta updates
+ * remain O(1) instead of re-serializing the full timeline array.
+ */
+export function extractLiveProgressMetaPayload(vm: LiveProgressViewModel): LiveProgressMetaPayload {
+  return {
+    runId: vm.runId,
+    runDir: vm.runDir,
+    title: vm.title,
+    model: vm.model,
+    requestedModel: vm.requestedModel,
+    cwd: vm.cwd,
+    originCwd: vm.originCwd,
+    status: vm.status,
+    statusLabel: vm.statusLabel,
+    alive: vm.alive,
+    startedEpoch: vm.startedEpoch,
+    elapsedSeconds: vm.elapsedSeconds,
+    elapsedLabel: vm.elapsedLabel,
+    hasBrief: vm.hasBrief,
+    hasResponse: vm.hasResponse,
+    hasChanges: vm.hasChanges,
+    canCancel: vm.canCancel,
+    changeCounts: vm.changeCounts,
+    warnings: vm.warnings.map(w => ({
+      code: w.code,
+      summary: formatWarningSummary(w),
+    })),
+    hasCriticalWarning: vm.hasCriticalWarning,
+    stats: {
+      ...vm.stats,
+      tokensTotalLabel: vm.stats.tokensTotal !== null ? formatTokenCount(vm.stats.tokensTotal) : null,
+      tokensInputLabel: vm.stats.tokensInput !== null ? formatTokenCount(vm.stats.tokensInput) : null,
+      tokensOutputLabel: vm.stats.tokensOutput !== null ? formatTokenCount(vm.stats.tokensOutput) : null,
+      tokensThinkingLabel: vm.stats.tokensThinking !== null ? formatTokenCount(vm.stats.tokensThinking) : null,
+    },
+    heartbeat: vm.heartbeat
+      ? {
+          ...vm.heartbeat,
+          tokensTotalLabel:
+            typeof vm.heartbeat.tokens?.total === 'number'
+              ? formatTokenCount(vm.heartbeat.tokens.total)
+              : null,
+        }
+      : null,
+    currentActivity: vm.currentActivity,
+    totalRawRecords: vm.totalRawRecords,
   };
 }
 

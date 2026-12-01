@@ -6,7 +6,7 @@ import { formatL10nMessage, TranslateFn } from './core/l10n';
 import {
   createLiveProgressAccumulator,
   escapeHtml,
-  formatTokenCount,
+  extractLiveProgressMetaPayload,
   ingestProgressRecords,
   LiveProgressAccumulator,
   LiveProgressViewModel,
@@ -18,7 +18,9 @@ import {
   LiveProgressPanelRegistry,
   ManagedRunPanel,
 } from './core/liveProgressRegistry';
-import { formatWarningSummary, ParsedRun, parseRunDirectory, ProgressTailer } from './core/runParser';
+import { ParsedRun, parseRunDirectory, ProgressTailer } from './core/runParser';
+
+export { extractLiveProgressMetaPayload };
 
 export interface LiveProgressWebviewStrings {
   lang: string;
@@ -154,52 +156,6 @@ export function buildLiveProgressWebviewStrings(
     emptyWaiting: tr('Waiting for first progress event…'),
     emptyNoEvents: tr('No progress events recorded for this run.'),
     emptyNoMatch: tr('No events match the current filter.'),
-  };
-}
-
-export function extractLiveProgressMetaPayload(vm: LiveProgressViewModel) {
-  return {
-    runId: vm.runId,
-    runDir: vm.runDir,
-    title: vm.title,
-    model: vm.model,
-    requestedModel: vm.requestedModel,
-    cwd: vm.cwd,
-    originCwd: vm.originCwd,
-    status: vm.status,
-    statusLabel: vm.statusLabel,
-    alive: vm.alive,
-    startedEpoch: vm.startedEpoch,
-    elapsedSeconds: vm.elapsedSeconds,
-    elapsedLabel: vm.elapsedLabel,
-    hasBrief: vm.hasBrief,
-    hasResponse: vm.hasResponse,
-    hasChanges: vm.hasChanges,
-    canCancel: vm.canCancel,
-    changeCounts: vm.changeCounts,
-    warnings: vm.warnings.map(w => ({
-      code: w.code,
-      summary: formatWarningSummary(w),
-    })),
-    hasCriticalWarning: vm.hasCriticalWarning,
-    stats: {
-      ...vm.stats,
-      tokensTotalLabel: vm.stats.tokensTotal !== null ? formatTokenCount(vm.stats.tokensTotal) : null,
-      tokensInputLabel: vm.stats.tokensInput !== null ? formatTokenCount(vm.stats.tokensInput) : null,
-      tokensOutputLabel: vm.stats.tokensOutput !== null ? formatTokenCount(vm.stats.tokensOutput) : null,
-      tokensThinkingLabel: vm.stats.tokensThinking !== null ? formatTokenCount(vm.stats.tokensThinking) : null,
-    },
-    heartbeat: vm.heartbeat
-      ? {
-          ...vm.heartbeat,
-          tokensTotalLabel:
-            typeof vm.heartbeat.tokens?.total === 'number'
-              ? formatTokenCount(vm.heartbeat.tokens.total)
-              : null,
-        }
-      : null,
-    currentActivity: vm.currentActivity,
-    totalRawRecords: vm.totalRawRecords,
   };
 }
 

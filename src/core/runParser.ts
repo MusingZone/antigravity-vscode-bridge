@@ -21,6 +21,11 @@ export interface RunMeta {
   child_pid?: number | null;
   cwd?: string;
   origin_cwd?: string;
+  origin_chat_uri?: string | null;
+  origin_session_uri?: string | null;
+  origin_chat_id?: string | null;
+  brief_file?: string | null;
+  brief_sha256?: string | null;
   lock_file?: string | null;
   started_at?: string;
   started_epoch?: number;
@@ -78,6 +83,9 @@ export interface ProgressRecord {
   model?: string;
   cwd?: string;
   origin_cwd?: string;
+  origin_chat_uri?: string;
+  origin_session_uri?: string;
+  origin_chat_id?: string;
   conversation_id?: string;
   code?: string;
   file?: string;
@@ -106,6 +114,9 @@ export interface RunSummaryDoc {
   warnings?: RunWarning[];
   cwd?: string;
   origin_cwd?: string;
+  origin_chat_uri?: string | null;
+  origin_session_uri?: string | null;
+  origin_chat_id?: string | null;
   duration_s?: number;
   tool_steps?: number;
   changes?: {
@@ -126,6 +137,11 @@ export interface ParsedRun {
   requestedModel: string | null;
   cwd: string;
   originCwd: string;
+  originChatUri?: string | null;
+  originSessionUri?: string | null;
+  originChatId?: string | null;
+  briefFile?: string | null;
+  briefSha256?: string | null;
   startedEpoch: number;
   startedAt: string | null;
   finishedAt: string | null;
@@ -513,6 +529,24 @@ export function parseRunDirectory(
     (typeof summary?.origin_cwd === 'string' && summary.origin_cwd.trim()) ||
     (typeof meta.origin_cwd === 'string' && meta.origin_cwd.trim()) ||
     '';
+  let originChatUri =
+    (typeof summary?.origin_chat_uri === 'string' && summary.origin_chat_uri.trim()) ||
+    (typeof meta.origin_chat_uri === 'string' && meta.origin_chat_uri.trim()) ||
+    null;
+  let originSessionUri =
+    (typeof summary?.origin_session_uri === 'string' && summary.origin_session_uri.trim()) ||
+    (typeof meta.origin_session_uri === 'string' && meta.origin_session_uri.trim()) ||
+    null;
+  let originChatId =
+    (typeof summary?.origin_chat_id === 'string' && summary.origin_chat_id.trim()) ||
+    (typeof meta.origin_chat_id === 'string' && meta.origin_chat_id.trim()) ||
+    null;
+  const briefFile =
+    typeof meta.brief_file === 'string' && meta.brief_file.trim() ? meta.brief_file.trim() : null;
+  const briefSha256 =
+    typeof meta.brief_sha256 === 'string' && meta.brief_sha256.trim()
+      ? meta.brief_sha256.trim().toLowerCase()
+      : null;
 
   const warnings: RunWarning[] = Array.isArray(summary?.warnings) ? [...summary!.warnings!] : [];
   const seenWarnCodes = new Set(warnings.map(w => w.code));
@@ -529,6 +563,15 @@ export function parseRunDirectory(
     }
     if (!originCwd && typeof ev.origin_cwd === 'string' && ev.origin_cwd.trim()) {
       originCwd = ev.origin_cwd.trim();
+    }
+    if (!originChatUri && typeof ev.origin_chat_uri === 'string' && ev.origin_chat_uri.trim()) {
+      originChatUri = ev.origin_chat_uri.trim();
+    }
+    if (!originSessionUri && typeof ev.origin_session_uri === 'string' && ev.origin_session_uri.trim()) {
+      originSessionUri = ev.origin_session_uri.trim();
+    }
+    if (!originChatId && typeof ev.origin_chat_id === 'string' && ev.origin_chat_id.trim()) {
+      originChatId = ev.origin_chat_id.trim();
     }
     if (ev.kind === 'warning' && typeof ev.code === 'string' && !seenWarnCodes.has(ev.code)) {
       seenWarnCodes.add(ev.code);
@@ -669,6 +712,11 @@ export function parseRunDirectory(
     requestedModel: summary?.requested_model ?? meta.requested_model ?? null,
     cwd,
     originCwd,
+    originChatUri,
+    originSessionUri,
+    originChatId,
+    briefFile,
+    briefSha256,
     startedEpoch,
     startedAt: meta.started_at ?? null,
     finishedAt: summary ? meta.finished_at ?? 'done' : meta.finished_at ?? null,

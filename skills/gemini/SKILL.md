@@ -41,13 +41,13 @@ If `cli_found` is `false` or `cli_supported` is `false`, tell the user to instal
    - Design/implementation planning (writes a plan without editing workspace files): `--mode plan`
    - User explicitly asked for workspace code edits: `--mode accept-edits`
    - Read-only Q&A, code review, or general tasks following `agy`'s default policy: omit `--mode` (and state in the brief not to edit files if read-only)
-3. Always pass `--cwd <target_workspace>` and `--origin-workspace <current_workspace>` so **Antigravity Bridge** routes Live Progress, status bar activity, and diffs to the submitting VS Code window (if the user configured a custom runs directory, also set `AGY_RUN_RUNS_DIR` or pass `--runs-dir <dir>`):
+3. Always pass `--cwd <target_workspace>` and `--origin-workspace <current_workspace>` so **Antigravity Bridge** routes Live Progress, status bar activity, and diffs to the submitting VS Code window (if the user configured a custom runs directory, also set `AGY_RUN_RUNS_DIR` or pass `--runs-dir <dir>`). When delegating from the VS Code Agents Window or parallel chats, also pass a unique `--run-id <unique_id>` (and `--origin-chat-uri <uri>` / `--origin-chat-id <id>` if available) so the Agents Window per-chat task view immediately isolates and follows this chat's run:
 
 ```bash
-node <runner> run --cwd "<target_workspace>" --origin-workspace "<current_workspace>" --brief-file "<brief_file>" --json
+node <runner> run --cwd "<target_workspace>" --origin-workspace "<current_workspace>" --run-id "<unique_run_id>" --brief-file "<brief_file>" --json
 ```
 
-Optional flags: `--mode <plan|accept-edits|auto>`, `--model <slug>`, `--effort <low|medium|high|xhigh|max>`, `--sandbox`, `--scratch`, `--runs-dir <dir>`, `--cli-path <path>`, `--resume <conversation_id>`.
+Optional flags: `--mode <plan|accept-edits|auto>`, `--model <slug>`, `--effort <low|medium|high|xhigh|max>`, `--sandbox`, `--scratch`, `--runs-dir <dir>`, `--run-id <id>`, `--origin-chat-uri <uri>`, `--origin-session-uri <uri>`, `--origin-chat-id <id>`, `--cli-path <path>`, `--resume <conversation_id>`.
 
 ## Step 4: Report the Result Concisely
 
@@ -55,7 +55,7 @@ Parse the final JSON summary (or `<run_dir>/summary.json` and `<run_dir>/respons
 
 - **Status & model:** `status`, active `model` (note any `warnings` such as `MODEL_SELECTION_MISMATCH`)
 - **Run ID & location:** `run_id` / `run_dir`
-- **Changes summary:** added / modified / deleted counts (if any) and remind the user they can review diffs and **Keep** or **Undo** in **Source Control → Antigravity Changes** or the **Antigravity** Activity Bar view
+- **Changes summary:** added / modified / deleted counts (if any) and remind the user they can review diffs and **Keep** or **Undo** in **Source Control → Antigravity Changes** / the **Antigravity** Activity Bar view (Editor mode), or in the **Antigravity Chat Task View** (Agents Window)
 - **Answer / next steps:** concise summary of `response.md` (or exact `detail` if `status` is not `ok`)
 
 Clean up any temporary brief file you created after the run finishes.

@@ -1,10 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { AgentsWindowController } from './agentsWindowController';
 import { AntigravityBaselineContentProvider, BASELINE_SCHEME } from './baselineProvider';
+import { isAgentsWindowWorkspaceFile } from './core/agentsWindowDetection';
 import { checkForNewerInstalledVersion } from './core/extensionVersionCheck';
 import { setCoreTranslator } from './core/l10n';
 import { findLegacyInstalls } from './core/legacyMigration';
+import { ParsedRun } from './core/runParser';
 import { RunCommandArg } from './core/runTreeState';
 import {
   checkAntigravitySetupCommand,
@@ -142,10 +145,28 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   const legacyAcpRunsDir = path.join(context.globalStorageUri.fsPath, 'acp-runs');
+  const isAgentsWindow = isAgentsWindowWorkspaceFile(vscode.workspace.workspaceFile);
+  output.appendLine(`[AntigravityBridge] Window mode: ${isAgentsWindow ? 'agents' : 'editor'}`);
 
   const baselineProvider = new AntigravityBaselineContentProvider();
   const scmController = new AntigravityScmController(context, baselineProvider, output);
-  const runMonitor = new RunMonitorController(context, legacyAcpRunsDir, scmController, output);
+  const runMonitor = new RunMonitorController(context, legacyAcpRunsDir, scmController, output, {
+    isAgentsWindow,
+  });
+  const agentsController = isAgentsWindow
+    ? new AgentsWindowController(context, runMonitor, scmController, output)
+    : null;
+  if (agentsController) {
+    runMonitor.setRunsObserver((runs, newlyStarted) => {
+      agentsController.onRunsUpdated(runs, newlyStarted);
+    });
+    runMonitor.setAgentsFocusHandler(() => {
+      agentsController.openTaskView({ preserveFocus: false });
+    });
+    runMonitor.setAgentsRunActionHandler(async (action, run) => {
+      await agentsController.handleToastRunAction(action, run);
+    });
+  }
   const outdatedWatcher = createOutdatedHostWatcher(context, output);
 
   const treeView = vscode.window.createTreeView('antigravity.runsView', {
@@ -154,81 +175,283 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   runMonitor.attachTreeView(treeView);
 
+  const ensureAgentsScopedRun = (showEmptyNotice = true): ParsedRun | null => {
+    if (!agentsController) {
+      return null;
+    }
+    const snap = agentsController.syncNow();
+    const selected = snap?.selectedRun?.run ?? agentsController.getSelectedRun() ?? null;
+    if (!selected) {
+      scmController.syncExplicitRun(null);
+      if (showEmptyNotice) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+      }
+      return null;
+    }
+    scmController.syncExplicitRun(selected);
+    return selected;
+  };
+
+  const isForeignAgentsResourceArg = (
+    arg: Partial<AgyResourceState> | vscode.Uri | undefined,
+    selected: ParsedRun,
+  ): boolean => {
+    if (!arg || arg instanceof vscode.Uri) {
+      return false;
+    }
+    if (typeof arg.runId === 'string' && arg.runId && arg.runId !== selected.runId) {
+      return true;
+    }
+    if (
+      typeof arg.runDir === 'string' &&
+      arg.runDir &&
+      path.resolve(arg.runDir).toLowerCase() !== path.resolve(selected.runDir).toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const resolveAgentsScopedArg = (arg?: RunCommandArg): RunCommandArg | undefined => {
+    if (arg !== undefined && arg !== null) {
+      return arg;
+    }
+    if (agentsController) {
+      const selected = agentsController.getSelectedRun();
+      return selected ? selected.runDir : undefined;
+    }
+    return undefined;
+  };
+
   context.subscriptions.push(
     outdatedWatcher,
     baselineProvider,
     scmController,
     runMonitor,
+    ...(agentsController ? [agentsController] : []),
     treeView,
     vscode.workspace.registerTextDocumentContentProvider(BASELINE_SCHEME, baselineProvider),
     vscode.commands.registerCommand('antigravity.refreshRuns', () => {
       runMonitor.refreshNow();
+      agentsController?.syncNow();
     }),
     vscode.commands.registerCommand('antigravity.focusMonitor', async () => {
       await runMonitor.focusMonitor();
     }),
     vscode.commands.registerCommand('antigravity.showLiveProgress', async (arg?: RunCommandArg) => {
+      if (agentsController && (arg === undefined || arg === null)) {
+        agentsController.openTaskView({ preserveFocus: false });
+        return;
+      }
       await runMonitor.showLiveProgress(arg);
     }),
+    vscode.commands.registerCommand('antigravity.openAgentsTaskView', async () => {
+      if (agentsController) {
+        agentsController.openTaskView({ preserveFocus: false });
+        return;
+      }
+      await runMonitor.showLiveProgress();
+    }),
+    vscode.commands.registerCommand('antigravity.openAgentsNewChatTaskView', async () => {
+      if (agentsController) {
+        agentsController.openTaskView({ newChat: true, preserveFocus: false });
+        return;
+      }
+      await runMonitor.showLiveProgress();
+    }),
+    vscode.commands.registerCommand('antigravity.openAgentsTerminal', () => {
+      if (agentsController) {
+        agentsController.openTaskTerminal();
+        return;
+      }
+      output.show(true);
+    }),
+    vscode.commands.registerCommand('antigravity.selectAgentsChat', async () => {
+      if (agentsController) {
+        await agentsController.pickTrackedChat();
+        return;
+      }
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t('Chat tracking is available in the VS Code Agents Window. In Editor mode, use the Antigravity Activity Bar view.'),
+      );
+    }),
     vscode.commands.registerCommand('antigravity.openAllChanges', async () => {
+      if (agentsController) {
+        const selected = ensureAgentsScopedRun();
+        if (!selected) {
+          return;
+        }
+        await runMonitor.openRunChanges(selected.runDir);
+        return;
+      }
       await scmController.openAllChanges();
     }),
     vscode.commands.registerCommand(
       'antigravity.openFileDiff',
       async (arg?: Partial<AgyResourceState> | vscode.Uri) => {
+        if (agentsController) {
+          const selected = ensureAgentsScopedRun();
+          if (!selected || isForeignAgentsResourceArg(arg, selected)) {
+            return;
+          }
+        }
         await scmController.openFileDiff(arg);
       },
     ),
     vscode.commands.registerCommand(
       'antigravity.openChangedFile',
       async (arg?: Partial<AgyResourceState> | vscode.Uri) => {
+        if (agentsController) {
+          const selected = ensureAgentsScopedRun();
+          if (!selected || isForeignAgentsResourceArg(arg, selected)) {
+            return;
+          }
+        }
         await scmController.openChangedFile(arg);
       },
     ),
     vscode.commands.registerCommand(
       'antigravity.keepFile',
       async (arg?: Partial<AgyResourceState> | vscode.Uri) => {
+        if (agentsController) {
+          const selected = ensureAgentsScopedRun();
+          if (!selected || isForeignAgentsResourceArg(arg, selected)) {
+            return;
+          }
+        }
         await scmController.keepFile(arg);
+        agentsController?.syncNow();
       },
     ),
     vscode.commands.registerCommand('antigravity.keepAll', async () => {
+      if (agentsController) {
+        const selected = ensureAgentsScopedRun();
+        if (!selected) {
+          return;
+        }
+        await scmController.keepAll(selected);
+        agentsController.syncNow();
+        return;
+      }
       await scmController.keepAll();
     }),
     vscode.commands.registerCommand('antigravity.restoreDismissedChanges', async () => {
+      if (agentsController) {
+        const selected = ensureAgentsScopedRun();
+        if (!selected) {
+          return;
+        }
+        await scmController.restoreDismissedChanges(selected);
+        agentsController.syncNow();
+        return;
+      }
       await scmController.restoreDismissedChanges();
     }),
     vscode.commands.registerCommand(
       'antigravity.undoFile',
       async (arg?: Partial<AgyResourceState> | vscode.Uri) => {
+        if (agentsController) {
+          const selected = ensureAgentsScopedRun();
+          if (!selected || isForeignAgentsResourceArg(arg, selected)) {
+            return;
+          }
+        }
         await scmController.undoFile(arg);
+        agentsController?.syncNow();
       },
     ),
     vscode.commands.registerCommand('antigravity.undoAll', async (targetRunDir?: unknown) => {
+      if (agentsController) {
+        const selected = ensureAgentsScopedRun();
+        if (!selected) {
+          return;
+        }
+        if (
+          typeof targetRunDir === 'string' &&
+          targetRunDir.trim() &&
+          path.resolve(targetRunDir.trim()).toLowerCase() !== path.resolve(selected.runDir).toLowerCase()
+        ) {
+          return;
+        }
+        await scmController.undoAll(selected);
+        agentsController.syncNow();
+        return;
+      }
       await scmController.undoAll(typeof targetRunDir === 'string' ? targetRunDir : undefined);
     }),
     vscode.commands.registerCommand('antigravity.selectRunChanges', (arg?: RunCommandArg) => {
+      if (agentsController && arg === undefined) {
+        const selected = ensureAgentsScopedRun();
+        if (!selected) {
+          return;
+        }
+        runMonitor.selectRunForChanges(selected.runDir);
+        return;
+      }
       runMonitor.selectRunForChanges(arg);
     }),
     vscode.commands.registerCommand('antigravity.openRunChanges', async (arg?: RunCommandArg) => {
-      await runMonitor.openRunChanges(arg);
+      const targetArg = resolveAgentsScopedArg(arg);
+      if (agentsController && targetArg === undefined) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+        return;
+      }
+      await runMonitor.openRunChanges(targetArg);
     }),
     vscode.commands.registerCommand('antigravity.openRunDir', async (arg?: RunCommandArg) => {
-      await runMonitor.openRunDir(arg);
+      const targetArg = resolveAgentsScopedArg(arg);
+      if (agentsController && targetArg === undefined) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+        return;
+      }
+      await runMonitor.openRunDir(targetArg);
     }),
     vscode.commands.registerCommand('antigravity.openBrief', async (arg?: RunCommandArg) => {
-      await runMonitor.openBrief(arg);
+      const targetArg = resolveAgentsScopedArg(arg);
+      if (agentsController && targetArg === undefined) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+        return;
+      }
+      await runMonitor.openBrief(targetArg);
     }),
     vscode.commands.registerCommand('antigravity.openResponse', async (arg?: RunCommandArg) => {
-      await runMonitor.openResponse(arg);
+      const targetArg = resolveAgentsScopedArg(arg);
+      if (agentsController && targetArg === undefined) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+        return;
+      }
+      await runMonitor.openResponse(targetArg);
     }),
     vscode.commands.registerCommand('antigravity.showOutput', () => {
       output.show(true);
     }),
     vscode.commands.registerCommand('antigravity.cancelRun', async (arg?: RunCommandArg) => {
-      await runMonitor.cancelRun(arg);
+      const targetArg = resolveAgentsScopedArg(arg);
+      if (agentsController && targetArg === undefined) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t('No Antigravity run is associated with the active chat.'),
+        );
+        return;
+      }
+      await runMonitor.cancelRun(targetArg);
     }),
     vscode.commands.registerCommand('antigravity.runTask', async () => {
-      await runTaskWithAntigravityCommand(context, runMonitor, output);
+      await runTaskWithAntigravityCommand(
+        context,
+        runMonitor,
+        output,
+        agentsController?.getActiveChatRunOrigin(),
+      );
     }),
     vscode.commands.registerCommand('antigravity.checkSetup', async () => {
       await checkAntigravitySetupCommand(context, output);
@@ -249,10 +472,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       runMonitor.refreshNow();
+      agentsController?.onWorkspaceFoldersChanged();
     }),
   );
 
   runMonitor.start();
+  agentsController?.start();
 }
 
 export function deactivate(): void {

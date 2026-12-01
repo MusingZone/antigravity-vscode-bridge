@@ -285,6 +285,8 @@ export interface RunMonitorOptions {
   disableWatchers?: boolean;
   activePollIntervalMs?: number;
   idlePollIntervalMs?: number;
+  /** True when running inside the VS Code Agents Window (`agent-sessions.code-workspace`). */
+  isAgentsWindow?: boolean;
 }
 
 function writeCancelMarker(runDir: string): void {
@@ -334,9 +336,15 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
   private readonly disableWatchers: boolean;
   private readonly activePollIntervalMs: number;
   private readonly idlePollIntervalMs: number;
+  private readonly isAgentsWindow: boolean;
   private readonly activatedAtMs: number;
   private readonly toastDedupe: ToastDedupeStore;
   private treeView: vscode.TreeView<RunTreeElement> | undefined;
+  private runsObserver: ((runs: readonly ParsedRun[], newlyStarted: readonly ParsedRun[]) => void) | null = null;
+  private agentsFocusHandler: (() => void) | null = null;
+  private agentsRunActionHandler:
+    | ((action: 'liveProgress' | 'reviewChanges', run: ParsedRun) => Promise<void> | void)
+    | null = null;
 
   private runs: ParsedRun[] = [];
   private readonly nodesByRunDir = new Map<string, RunItemNode>();
@@ -374,6 +382,7 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
     this.disableWatchers = Boolean(options?.disableWatchers);
     this.activePollIntervalMs = Math.max(10, options?.activePollIntervalMs ?? 1000);
     this.idlePollIntervalMs = Math.max(this.activePollIntervalMs, options?.idlePollIntervalMs ?? 5000);
+    this.isAgentsWindow = Boolean(options?.isAgentsWindow);
     this.activatedAtMs = this.nowFn();
     this.toastDedupe = new ToastDedupeStore(context?.globalState);
 
@@ -416,7 +425,28 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
         this.syncTreeViewDiff();
       }
       this.liveProgressPanel.syncRuns(this.runs);
+      this.runsObserver?.(this.runs, []);
     });
+  }
+
+  public setRunsObserver(
+    observer: ((runs: readonly ParsedRun[], newlyStarted: readonly ParsedRun[]) => void) | null,
+  ): void {
+    this.runsObserver = observer;
+  }
+
+  public setAgentsFocusHandler(handler: (() => void) | null): void {
+    this.agentsFocusHandler = handler;
+  }
+
+  public setAgentsRunActionHandler(
+    handler: ((action: 'liveProgress' | 'reviewChanges', run: ParsedRun) => Promise<void> | void) | null,
+  ): void {
+    this.agentsRunActionHandler = handler;
+  }
+
+  public isRunCancellable(run: ParsedRun): boolean {
+    return this.canCancelRun(run);
   }
 
   public attachTreeView(treeView: vscode.TreeView<RunTreeElement>): void {
@@ -706,11 +736,16 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
     this.runs = effectiveRuns;
     const workspaceFolders = this.getWorkspaceFolderPaths();
 
-    this.suppressScmTreeRefresh = true;
-    try {
-      this.scmController.syncWithRuns(effectiveRuns, workspaceFolders);
-    } finally {
-      this.suppressScmTreeRefresh = false;
+    // In Editor mode, SCM follows workspace-relevant runs automatically.
+    // In Agents Window, AgentsWindowController exclusively scopes SCM to the active chat's
+    // selected run (or clears it) so QuickDiff, Keep, and Undo never leak across chats.
+    if (!this.isAgentsWindow) {
+      this.suppressScmTreeRefresh = true;
+      try {
+        this.scmController.syncWithRuns(effectiveRuns, workspaceFolders);
+      } finally {
+        this.suppressScmTreeRefresh = false;
+      }
     }
 
     this.updateStatusBar();
@@ -719,9 +754,11 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
 
     // Sync all open per-run live progress panels with fresh run state
     this.liveProgressPanel.syncRuns(this.runs);
+    this.runsObserver?.(this.runs, newlyStarted);
 
-    // Optionally auto-open a Live Progress panel for each newly started run owned by this window
-    if (newlyStarted.length > 0) {
+    // Optionally auto-open a Live Progress panel for each newly started run owned by this window.
+    // In Agents Window, per-chat task following handles auto-open strictly for the active chat.
+    if (!this.isAgentsWindow && newlyStarted.length > 0) {
       const autoOpen = resolveLiveProgressAutoOpen(
         section => vscode.workspace.getConfiguration(section),
         true,
@@ -876,6 +913,7 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
       this.syncTreeViewDiff();
       const latest = this.runs.find(r => r.runDir === run.runDir) ?? run;
       this.liveProgressPanel.syncRunIfOpen(latest);
+      this.runsObserver?.(this.runs, []);
     } catch {
       if (!this.disposed) {
         this.verifiedCancelCache.set(run.runId, { pidKey, canCancel: false, targetPid: null });
@@ -892,11 +930,19 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
 
   public async showLiveProgress(arg?: RunCommandArg): Promise<void> {
     try {
+      if (this.isAgentsWindow && (arg === undefined || arg === null) && this.agentsFocusHandler) {
+        this.agentsFocusHandler();
+        return;
+      }
       const run = this.resolveRun(arg, { preferActive: arg === undefined || arg === null });
       if (!run) {
         void vscode.window.showInformationMessage(
           vscode.l10n.t('No Antigravity run found to display live progress.'),
         );
+        return;
+      }
+      if (this.isAgentsWindow && this.agentsRunActionHandler) {
+        await this.agentsRunActionHandler('liveProgress', run);
         return;
       }
       this.liveProgressPanel.show(run, {
@@ -1181,12 +1227,20 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
     if (picked === vscode.l10n.t('Focus Runs Monitor')) {
       await this.focusMonitor();
     } else if (picked === vscode.l10n.t('Review Changes')) {
-      this.scmController.selectRun(toastPlan.primaryRun, true);
-      await this.scmController.openAllChanges();
+      if (this.isAgentsWindow && this.agentsRunActionHandler) {
+        await this.agentsRunActionHandler('reviewChanges', toastPlan.primaryRun);
+      } else {
+        this.scmController.selectRun(toastPlan.primaryRun, true);
+        await this.scmController.openAllChanges();
+      }
     } else if (picked === vscode.l10n.t('Open Response')) {
       await this.openResponse(toastPlan.primaryRun);
     } else if (picked === vscode.l10n.t('Live Progress')) {
-      await this.showLiveProgress(toastPlan.primaryRun);
+      if (this.isAgentsWindow && this.agentsRunActionHandler) {
+        await this.agentsRunActionHandler('liveProgress', toastPlan.primaryRun);
+      } else {
+        await this.showLiveProgress(toastPlan.primaryRun);
+      }
     }
   }
 
@@ -1306,6 +1360,10 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
 
   public async focusMonitor(): Promise<void> {
     this.refreshNow();
+    if (this.isAgentsWindow && this.agentsFocusHandler) {
+      this.agentsFocusHandler();
+      return;
+    }
     await vscode.commands.executeCommand('antigravity.runsView.focus');
   }
 
@@ -1372,6 +1430,11 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
       void vscode.window.showWarningMessage(vscode.l10n.t('No Antigravity run selected.'));
       return;
     }
+    if (this.isAgentsWindow) {
+      this.scmController.syncExplicitRun(run);
+      void this.openRunChanges(run);
+      return;
+    }
     this.scmController.selectRun(run, true);
     void vscode.commands.executeCommand('workbench.view.scm');
   }
@@ -1383,11 +1446,17 @@ export class RunMonitorController implements vscode.TreeDataProvider<RunTreeElem
       return;
     }
     try {
-      this.scmController.selectRun(run, true);
+      if (this.isAgentsWindow) {
+        this.scmController.syncExplicitRun(run);
+      } else {
+        this.scmController.selectRun(run, true);
+      }
       if (this.scmController.getUnacceptedCount() > 0) {
         await this.scmController.openAllChanges();
       } else {
-        await vscode.commands.executeCommand('workbench.view.scm');
+        if (!this.isAgentsWindow) {
+          await vscode.commands.executeCommand('workbench.view.scm');
+        }
         void vscode.window.showInformationMessage(
           run.alive
             ? vscode.l10n.t('No file edits detected yet for running task {0}.', run.runId)

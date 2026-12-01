@@ -2,7 +2,7 @@
   "name": "antigravity-vscode-bridge",
   "displayName": "Antigravity for VS Code & Copilot — /gemini, Live Progress & Diff Review",
   "description": "%description%",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "publisher": "MusingZone",
   "license": "MIT",
   "l10n": "./l10n",
@@ -61,6 +61,9 @@
     "onStartupFinished"
   ],
   "capabilities": {
+    "agentsWindow": {
+      "supported": true
+    },
     "untrustedWorkspaces": {
       "supported": false,
       "description": "%untrustedWorkspaces.description%"
@@ -223,6 +226,30 @@
         "icon": "$(export)"
       },
       {
+        "command": "antigravity.openAgentsTaskView",
+        "title": "%command.openAgentsTaskView%",
+        "category": "%command.category%",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "antigravity.openAgentsNewChatTaskView",
+        "title": "%command.openAgentsTaskView%",
+        "category": "%command.category%",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "antigravity.openAgentsTerminal",
+        "title": "%command.openAgentsTerminal%",
+        "category": "%command.category%",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "antigravity.selectAgentsChat",
+        "title": "%command.selectAgentsChat%",
+        "category": "%command.category%",
+        "icon": "$(comment-discussion)"
+      },
+      {
         "command": "antigravity.openSettings",
         "title": "%command.openSettings%",
         "category": "%command.category%",
@@ -341,6 +368,46 @@
           "command": "antigravity.exportSkill",
           "when": "view == antigravity.runsView",
           "group": "1_setup@2"
+        },
+        {
+          "command": "antigravity.openAgentsTaskView",
+          "when": "isSessionsWindow && (view == sessions.workbench.view.sessionsView || view == workbench.view.agentSessions.changes || view == terminal || view == workbench.panel.output)",
+          "group": "navigation@90"
+        },
+        {
+          "command": "antigravity.openAgentsTerminal",
+          "when": "isSessionsWindow && (view == terminal || view == workbench.panel.output)",
+          "group": "navigation@91"
+        }
+      ],
+      "chat/input/status": [
+        {
+          "command": "antigravity.openAgentsTaskView",
+          "when": "isSessionsWindow && !isNewChatSession",
+          "group": "navigation@10"
+        },
+        {
+          "command": "antigravity.openAgentsNewChatTaskView",
+          "when": "isSessionsWindow && isNewChatSession",
+          "group": "navigation@10"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "antigravity.openAgentsNewChatTaskView",
+          "when": "false"
+        },
+        {
+          "command": "antigravity.openAgentsTaskView",
+          "when": "isSessionsWindow"
+        },
+        {
+          "command": "antigravity.openAgentsTerminal",
+          "when": "isSessionsWindow"
+        },
+        {
+          "command": "antigravity.selectAgentsChat",
+          "when": "isSessionsWindow"
         }
       ],
       "view/item/context": [

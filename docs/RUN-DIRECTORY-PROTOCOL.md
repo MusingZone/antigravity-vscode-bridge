@@ -73,6 +73,11 @@ Written when a run starts and optionally updated as child PIDs or finish timesta
 | `lock_file` | `string \| null` | Optional JSON lock file containing `{ "pid": <number> }`; checked as a third liveness signal before `summary.json` exists. |
 | `cwd` | `string` | Target workspace directory where the agent executes tools and edits files. |
 | `origin_cwd` | `string` | Workspace directory from which the run was submitted (see [Section 5](#5-workspace-ownership--origin_cwd-routing)). |
+| `origin_chat_uri` | `string \| null` | Optional originating VS Code chat URI (e.g. `agent-host-copilotcli:/<id>`) for deterministic Agents Window per-chat isolation. Set via `--origin-chat-uri` or `AGY_ORIGIN_CHAT_URI`. |
+| `origin_session_uri` | `string \| null` | Optional originating VS Code session URI when distinct from `origin_chat_uri`. Set via `--origin-session-uri` or `AGY_ORIGIN_SESSION_URI`. |
+| `origin_chat_id` | `string \| null` | Optional normalized originating chat/session identifier (auto-populated when `origin_cwd` is under `/.copilot/chats/<id>` or `/.copilot/session-state/<id>`). Set via `--origin-chat-id` or `AGY_ORIGIN_CHAT_ID`. |
+| `brief_file` | `string \| null` | Optional resolved path of `--brief-file` passed to the runner, enabling immediate launch-time correlation across parallel chats. |
+| `brief_sha256` | `string \| null` | Optional lowercase SHA-256 hex digest of the trimmed UTF-8 brief text, enabling immediate launch-time correlation for inline `--brief` invocations. |
 | `started_epoch` | `number` | Unix timestamp in seconds (float or integer). Falls back to `Date.parse(started_at) / 1000`, then directory `mtimeMs / 1000`. |
 | `finished_at` | `string \| null` | ISO-8601 finish timestamp, or `null` while running. |
 | `status` | `string` | `"running"` while active, or a terminal status string. |
@@ -100,7 +105,7 @@ Recognized `kind` values and kind-specific fields:
 
 | `kind` | Timeline Category | Optional Fields & Behavior |
 | --- | --- | --- |
-| `start` | `system` (`Start`) | `model`, `cwd`, `origin_cwd`, `conversation_id`. |
+| `start` | `system` (`Start`) | `model`, `cwd`, `origin_cwd`, `origin_chat_uri`, `origin_session_uri`, `origin_chat_id`, `conversation_id`. |
 | `init` | `system` (`Init`) | `model`, `permission_mode`, `conversation_id`. |
 | `thought` | `thinking` (`Thinking`) | `text`, `full_text` (expandable detail), `step_index`. |
 | `plan` | `thinking` (`Plan`) | `text`, `step_index`. |

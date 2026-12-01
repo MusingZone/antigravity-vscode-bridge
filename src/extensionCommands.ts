@@ -202,10 +202,17 @@ export async function exportGeminiSkillCommand(
   }
 }
 
+export interface RunTaskOriginChatOptions {
+  originChatUri?: string;
+  originSessionUri?: string;
+  originChatId?: string;
+}
+
 export async function runTaskWithAntigravityCommand(
   context: vscode.ExtensionContext,
   runMonitor: RunMonitorController,
   output: vscode.OutputChannel,
+  originChat?: RunTaskOriginChatOptions,
 ): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('antigravityBridge');
   const configuredCliPath = cfg.get<string>('cliPath', '');
@@ -343,6 +350,15 @@ export async function runTaskWithAntigravityCommand(
   }
   if (configuredDefaultModel) {
     runnerArgs.push('--model', configuredDefaultModel);
+  }
+  if (originChat?.originChatUri) {
+    runnerArgs.push('--origin-chat-uri', originChat.originChatUri);
+  }
+  if (originChat?.originSessionUri) {
+    runnerArgs.push('--origin-session-uri', originChat.originSessionUri);
+  }
+  if (originChat?.originChatId) {
+    runnerArgs.push('--origin-chat-id', originChat.originChatId);
   }
 
   const spawnEnv = nodeRt.useElectronRunAsNode

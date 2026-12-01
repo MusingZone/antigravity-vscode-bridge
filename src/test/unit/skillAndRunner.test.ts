@@ -207,6 +207,9 @@ describe('contributed /gemini Agent Skill, paths, setup check, and skill export'
     assert.equal(report.undo.mode, 'built-in');
     assert.equal(report.bundledRunner.exists, true);
     assert.equal(report.bundledSkill.exists, true);
+    const reportText = report.summaryLines.join('\n');
+    assert.match(reportText, /Agents Window.*works out of the box/i);
+    assert.equal(/needed for VS Code Agents window/i.test(reportText), false);
   });
 });
 

@@ -334,11 +334,13 @@ describe('l10n bundles, bilingual runtime strings, webview a11y/theming, and rea
     };
 
     try {
-      for (const rel of ['../../liveProgressPanel', '../../runMonitor']) {
+      for (const rel of ['../../liveProgressPanel', '../../agentsTaskView', '../../runMonitor']) {
         delete require.cache[require.resolve(rel)];
       }
       const { buildLiveProgressHtml, buildLiveProgressWebviewStrings } =
         require('../../liveProgressPanel') as typeof import('../../liveProgressPanel');
+      const { buildAgentsTaskHtml, buildAgentsTaskWebviewStrings } =
+        require('../../agentsTaskView') as typeof import('../../agentsTaskView');
       const { RunItemNode } = require('../../runMonitor') as typeof import('../../runMonitor');
 
       // 1. Live Progress HTML accessibility, theme tokens (zero rgba), and high contrast
@@ -362,6 +364,21 @@ describe('l10n bundles, bilingual runtime strings, webview a11y/theming, and rea
       assert.match(htmlZh, /<html lang="zh-CN">/);
       assert.match(htmlZh, />任务书</);
       assert.match(htmlZh, />自动滚动：开</);
+
+      // 1b. Agents Task View HTML parity: localized <html lang>, :focus-visible, zero rgba, high contrast, Keep/Undo controls
+      const agentsHtmlEn = buildAgentsTaskHtml();
+      assert.match(agentsHtmlEn, /<html lang="en">/);
+      assert.match(agentsHtmlEn, /:focus-visible\s*\{[^}]*var\(--vscode-focusBorder\)/);
+      assert.equal(/rgba\(/.test(agentsHtmlEn), false, 'Agents Task View CSS must not contain hardcoded rgba(...) colors');
+      assert.match(agentsHtmlEn, /id="btnKeepAll"/);
+      assert.match(agentsHtmlEn, /id="btnUndoAll"/);
+      assert.match(agentsHtmlEn, /id="changesDrawer"/);
+
+      const agentsZhStrings = buildAgentsTaskWebviewStrings(createBundleTranslator(zhBundle));
+      const agentsHtmlZh = buildAgentsTaskHtml('vscode-webview:', { strings: agentsZhStrings });
+      assert.match(agentsHtmlZh, /<html lang="zh-CN">/);
+      assert.match(agentsHtmlZh, />全部保留</);
+      assert.match(agentsHtmlZh, />全部撤销</);
 
       // 2. RunItemNode readable status & tooltip-only warning codes
       const warnRun = makeRun('20261128-180000-warn1', {
