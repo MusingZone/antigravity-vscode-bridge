@@ -3,6 +3,12 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-10
+
+### Fixed
+- Recognize Antigravity CLI 1.5.27's `individual weekly usage limit` diagnostics as quota exhaustion, so completion toasts report **Quota or rate limit reached** instead of the misleading generic **Execution failed** message.
+- Document the expanded usage-limit matching in the finish-notification and Run Directory Protocol references.
+
 ## [0.5.0] - 2026-12-01
 
 Brings Antigravity Bridge's live progress, read-only task terminal, and diff/Keep/Undo workflow into the **VS Code Agents Window** with strict per-chat task following and isolation, using 100% stable VS Code APIs (`capabilities.agentsWindow.supported: true`).

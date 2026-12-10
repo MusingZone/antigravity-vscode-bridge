@@ -222,11 +222,35 @@ describe('notificationPolicy classification, settings back-compat, and formattin
       { status: 'error', summaryDetail: 'Monthly spending limit reached for account' },
       { status: 'ok_with_warning', warnings: [{ code: 'PROXY_FALLBACK', reason: 'HTTP 429 Too Many Requests' }] },
       { status: 'error', summaryDetail: 'API failed with code 429' },
+      {
+        status: 'error',
+        summaryDetail:
+          "You've reached your individual weekly usage limit set by your administrator. It resets in 155h9m0s.",
+      },
     ];
     for (const overrides of quotaCases) {
       const res = classifyRunFinish(makeRun('r-quota', overrides));
       assert.equal(res.severity, 'error');
       assert.match(res.reason, /Quota|rate limit/i);
+    }
+
+    const weeklyLimitPlan = planRunFinishNotification(
+      makeRun('r-weekly-limit', {
+        status: 'error',
+        summaryDetail:
+          "You've reached your individual weekly usage limit set by your administrator. It resets in 155h9m0s.",
+      }),
+      {
+        mode: 'problems',
+        workspaceFolders: ['C:\\ws\\origin-a'],
+        pathOptions: winOpts,
+      },
+    );
+    assert.equal(weeklyLimitPlan.kind, 'toast');
+    if (weeklyLimitPlan.kind === 'toast') {
+      assert.equal(weeklyLimitPlan.level, 'error');
+      assert.match(weeklyLimitPlan.message, /Quota or rate limit reached/i);
+      assert.doesNotMatch(weeklyLimitPlan.message, /Execution failed/i);
     }
 
     // Non-quota numbers like "429 files" must NOT trigger false quota error

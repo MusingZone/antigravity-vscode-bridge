@@ -233,7 +233,7 @@ During the **4-second finalize grace window** (`DEFAULT_FINALIZE_GRACE_MS = 4000
 | `unsupported_slash_command` | `error` | Unsupported slash command. |
 | `stopped_without_summary` | `error` | Process exited without writing `summary.json` after grace period. |
 
-Additionally, if `summary.detail` or any warning's `code`/`detail`/`reason` matches `RESOURCE_EXHAUSTED`, `spending limit`, `quota exceeded`, `rate limit`, or HTTP `429`, finish severity escalates to `error` (`Quota or rate limit reached`).
+Additionally, if `summary.detail` or any warning's `code`/`detail`/`reason` matches `RESOURCE_EXHAUSTED`, `usage limit` (including `individual weekly usage limit`), `spending limit`, `quota exceeded`, `rate limit`, or HTTP `429`, finish severity escalates to `error` (`Quota or rate limit reached`).
 
 ### 4.3 Warning Codes
 

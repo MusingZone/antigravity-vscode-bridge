@@ -99,11 +99,11 @@ export const BENIGN_WARNING_CODES: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * Matches quota, spending-limit, rate-limit, `RESOURCE_EXHAUSTED`, or HTTP 429 error text
- * inside wrapper warning metadata or `summary.detail` (never agent response prose).
+ * Matches quota, usage-limit, spending-limit, rate-limit, `RESOURCE_EXHAUSTED`, or HTTP 429
+ * error text inside wrapper warning metadata or `summary.detail` (never agent response prose).
  */
 const QUOTA_OR_RATE_LIMIT_RE =
-  /\bRESOURCE_EXHAUSTED\b|spending[\s_-]+limit|quota[\s_-]+(?:exceeded|exhausted|limit|reached)|rate[\s_-]+limit(?:ed|s)?\b|(?:http|status|code|error)\s*[:=(]?\s*429\b|\b429\s+too\s+many\s+requests\b/i;
+  /\bRESOURCE_EXHAUSTED\b|spending[\s_-]+limit|usage[\s_-]+limit(?:ed|s)?\b|quota[\s_-]+(?:exceeded|exhausted|limit|reached)|rate[\s_-]+limit(?:ed|s)?\b|(?:http|status|code|error)\s*[:=(]?\s*429\b|\b429\s+too\s+many\s+requests\b/i;
 
 export function isActionableWarningCode(code: string | null | undefined): boolean {
   return typeof code === 'string' && ACTIONABLE_WARNING_CODES.has(code);
@@ -260,7 +260,8 @@ function formatActionableWarningsReason(warnings: readonly RunWarning[]): string
 /**
  * Classifies a finished run into:
  * - `'error'`: hard failures, timeouts, auth/network/stream/blocked/no_output/xhigh_rejected,
- *   unknown non-ok statuses, or quota / spending-limit / `RESOURCE_EXHAUSTED` / 429 indicators.
+ *   unknown non-ok statuses, or quota / usage-limit / spending-limit /
+ *   `RESOURCE_EXHAUSTED` / 429 indicators.
  * - `'warning'`: `ok` / `ok_with_warning` runs carrying an actionable warning (model downgrade,
  *   model mismatch/unreported, permission mode mismatch/unreported, killed isolated swarm worker,
  *   or `run.hasCriticalWarning`).

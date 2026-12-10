@@ -2,7 +2,7 @@
   "name": "antigravity-vscode-bridge",
   "displayName": "Antigravity for VS Code & Copilot — /gemini, Live Progress & Diff Review",
   "description": "%description%",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "MusingZone",
   "license": "MIT",
   "l10n": "./l10n",
