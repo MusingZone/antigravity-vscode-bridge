@@ -1200,7 +1200,13 @@ describe('AgentsTaskViewController & AgentsTaskTerminalController end-to-end (mo
       // 5. AgentsWindowController end-to-end: real AHP URI sync scopes SCM to active chat,
       //    clears SCM on empty chat switch, deduplicates pickTrackedChat, and routes toast actions safely
       const rawSqlite = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.('node:sqlite') as
-        | { DatabaseSync: new (p: string) => { prepare(sql: string): { run(...args: unknown[]): unknown }; close(): void } }
+        | {
+            DatabaseSync: new (p: string) => {
+              exec(sql: string): void;
+              prepare(sql: string): { run(...args: unknown[]): unknown };
+              close(): void;
+            };
+          }
         | undefined;
       assert.ok(rawSqlite);
 
@@ -1330,6 +1336,43 @@ describe('AgentsTaskViewController & AgentsTaskTerminalController end-to-end (mo
       // Active chat is Alpha Chat -> SCM scoped to runLinkedA
       assert.equal(aw.getSelectedRun()?.runId, 'run-finished-a');
       assert.equal(scm.getSelectedRun()?.runId, 'run-finished-a');
+
+      const busyDb = new rawSqlite.DatabaseSync(stateDbPath);
+      let busyTransactionOpen = false;
+      try {
+        busyDb.exec('BEGIN EXCLUSIVE');
+        busyTransactionOpen = true;
+        busyDb.prepare('UPDATE ItemTable SET value = ? WHERE key = ?').run(
+          JSON.stringify([{ session: frontSessB }, { session: frontSessA }]),
+          'agentSessions.recencyHistory',
+        );
+        assert.ok(fs.existsSync(`${stateDbPath}-journal`), 'the active VS Code write holds a rollback journal');
+        aw.syncNow();
+        assert.equal(
+          aw.getSelectedRun()?.runId,
+          'run-finished-a',
+          'a busy state database must preserve the last successfully tracked chat',
+        );
+        busyDb.exec('ROLLBACK');
+        busyTransactionOpen = false;
+      } finally {
+        if (busyTransactionOpen) {
+          busyDb.exec('ROLLBACK');
+        }
+        busyDb.close();
+      }
+
+      const validStateDb = fs.readFileSync(stateDbPath);
+      try {
+        fs.writeFileSync(stateDbPath, 'not a SQLite database');
+        aw.syncNow();
+        assert.equal(aw.getSelectedRun(), undefined, 'non-busy database errors must not preserve a stale chat');
+        assert.equal(scm.getSelectedRun(), null);
+      } finally {
+        fs.writeFileSync(stateDbPath, validStateDb);
+      }
+      aw.syncNow();
+      assert.equal(aw.getSelectedRun()?.runId, 'run-finished-a', 'the tracked chat recovers when the database is readable');
 
       // pickTrackedChat must list Alpha & Beta once each (no ghost duplicates) in recency order!
       await aw.pickTrackedChat();

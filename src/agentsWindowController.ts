@@ -55,7 +55,7 @@ const WATCHER_DEBOUNCE_MS = 120;
 
 /**
  * Coordinates the complete VS Code Agents Window experience:
- * - Strictly read-only tracking of the window's active chat (`state.vscdb` + `agent-host.db`)
+ * - Read-only tracking of the active chat (`state.vscdb` via snapshot + read-only `agent-host.db`)
  * - Strictly isolated per-chat Gemini run association (explicit metadata + transcript evidence + scratch UUID)
  * - Chat-following Live Progress WebviewPanel (surviving VS Code's per-session working-set swaps)
  * - Chat-following read-only Pseudoterminal (`Antigravity Task`)
@@ -422,6 +422,13 @@ export class AgentsWindowController implements vscode.Disposable {
     if (fresh.status === 'ok') {
       this.cachedWorkspaceSig = fresh.signature;
       this.cachedWorkspaceState = fresh;
+    } else if (
+      fresh.status === 'error' &&
+      fresh.errorCode === 'SQLITE_BUSY' &&
+      this.cachedWorkspaceState?.status === 'ok'
+    ) {
+      this.cachedWorkspaceSig = null;
+      return this.cachedWorkspaceState;
     } else {
       this.cachedWorkspaceSig = null;
       this.cachedWorkspaceState = fresh;

@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -26,6 +27,7 @@ export interface AgentsGridState {
 export interface AgentsWorkspaceStateSnapshot {
   status: 'ok' | 'missing' | 'sqlite_unavailable' | 'error';
   error?: string;
+  errorCode?: string;
   signature: string | null;
   recencyHistory: AgentsRecencyEntry[];
   gridState: AgentsGridState | null;
@@ -730,18 +732,78 @@ export function computeSqliteSignature(dbPath: string): string | null {
     if (!st.isFile()) {
       return null;
     }
-    let walPart = '0:0';
-    try {
-      const wst = fs.statSync(`${dbPath}-wal`);
-      if (wst.isFile()) {
-        walPart = `${wst.mtimeMs}:${wst.size}`;
+    const sidecar = (suffix: string): string => {
+      try {
+        const sst = fs.statSync(`${dbPath}${suffix}`);
+        return sst.isFile() ? `${sst.mtimeMs}:${sst.size}` : '0:0';
+      } catch {
+        return '0:0';
       }
+    };
+    return `${st.mtimeMs}:${st.size}:${sidecar('-wal')}:${sidecar('-journal')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Copies a live SQLite database and WAL to a private temp file so it can be
+ * queried without taking any lock on the original. Plain file reads do not
+ * touch SQLite's byte-range locks and therefore cannot block VS Code commits.
+ */
+export function snapshotSqliteDatabase(dbPath: string, attempts = 3): string {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const before = computeSqliteSignature(dbPath);
+    if (!before) {
+      throw Object.assign(new Error(`SQLite database not found: ${dbPath}`), { code: 'ENOENT' });
+    }
+    let journalSize = 0;
+    try {
+      journalSize = fs.statSync(`${dbPath}-journal`).size;
+    } catch {
+      // No rollback journal: no write in progress
+    }
+    if (journalSize > 0) {
+      continue;
+    }
+    const main = fs.readFileSync(dbPath);
+    let wal: Buffer | null = null;
+    try {
+      wal = fs.readFileSync(`${dbPath}-wal`);
     } catch {
       // No WAL sidecar present
     }
-    return `${st.mtimeMs}:${st.size}:${walPart}`;
-  } catch {
-    return null;
+    if (computeSqliteSignature(dbPath) !== before) {
+      continue;
+    }
+    const copy = path.join(
+      os.tmpdir(),
+      `agents-bridge-state-${process.pid}-${crypto.randomBytes(6).toString('hex')}.db`,
+    );
+    try {
+      fs.writeFileSync(copy, main);
+      if (wal && wal.length > 0) {
+        fs.writeFileSync(`${copy}-wal`, wal);
+      }
+    } catch (err) {
+      removeSqliteSnapshot(copy);
+      throw err;
+    }
+    return copy;
+  }
+  throw Object.assign(new Error(`SQLite database is busy: ${dbPath}`), { code: 'SQLITE_BUSY' });
+}
+
+export function removeSqliteSnapshot(copy: string | null): void {
+  if (!copy) {
+    return;
+  }
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    try {
+      fs.rmSync(`${copy}${suffix}`, { force: true });
+    } catch {
+      // Best effort cleanup of a private temp file
+    }
   }
 }
 
@@ -820,8 +882,8 @@ function extractWorkingDirectories(raw: unknown): string[] {
 }
 
 /**
- * Strictly read-only reader for the Agents Window workspace `state.vscdb`.
- * Never writes, creates files, or leaves a database handle open.
+ * Reads the Agents Window workspace `state.vscdb` through a private snapshot.
+ * The live database and its SQLite sidecars are never opened or modified.
  */
 export function readAgentsWorkspaceState(
   stateDbPath: string | null | undefined,
@@ -853,8 +915,11 @@ export function readAgentsWorkspaceState(
   }
 
   let db: SqliteDatabaseLike | null = null;
+  let snapshot: string | null = null;
   try {
-    db = new sqlite.DatabaseSync(stateDbPath, { readOnly: true });
+    snapshot = snapshotSqliteDatabase(stateDbPath);
+    // The copy may need to replay its copied WAL; only the private snapshot is writable.
+    db = new sqlite.DatabaseSync(snapshot);
     const rows = db
       .prepare(
         `SELECT key, value FROM ItemTable WHERE key IN ('agentSessions.recencyHistory', 'agentSessions.gridState', 'agentSessions.activeSessionStates')`,
@@ -942,13 +1007,19 @@ export function readAgentsWorkspaceState(
       activeChatBySession,
     };
   } catch (err) {
-    return empty('error', err instanceof Error ? err.message : String(err), sig);
+    const errorCode =
+      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
+    return {
+      ...empty('error', err instanceof Error ? err.message : String(err), sig),
+      ...(errorCode ? { errorCode } : {}),
+    };
   } finally {
     try {
       db?.close();
     } catch {
       // Ignore close failure
     }
+    removeSqliteSnapshot(snapshot);
   }
 }
 

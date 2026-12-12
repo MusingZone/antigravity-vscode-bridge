@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import {
   AgentChatRecord,
   ChatTranscriptEvidence,
+  computeSqliteSignature,
   extractChatUriLeaf,
   extractSessionUriLeaf,
   getBuiltinNodeSqlite,
@@ -190,7 +191,101 @@ describe('Agents Window detection, manifest capabilities, and storage boundaries
 });
 
 describe('Read-only SQLite state/catalog readers and Copilot transcript evidence parser', () => {
-  it('reads state.vscdb and agent-host.db strictly read-only with node:sqlite', () => {
+  it('reads the workspace state.vscdb without ever locking it while VS Code writes', () => {
+    const rawSqlite = getBuiltinNodeSqlite() as unknown as {
+      DatabaseSync: new (p: string) => {
+        exec(sql: string): void;
+        prepare(sql: string): { run(...args: unknown[]): unknown };
+        close(): void;
+      };
+    };
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agents-lock-'));
+    const stateDbPath = path.join(tmpDir, 'state.vscdb');
+    const db = new rawSqlite.DatabaseSync(stateDbPath);
+    try {
+      db.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)');
+      const write = db.prepare('INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)');
+      const recency = (session: string) => JSON.stringify([{ session, chat: null }]);
+      write.run('agentSessions.recencyHistory', recency('agent-host-copilotcli:/sess-a'));
+      const idleSignature = computeSqliteSignature(stateDbPath);
+      assert.ok(idleSignature);
+      assert.equal(
+        readAgentsWorkspaceState(stateDbPath).recencyHistory[0]?.sessionUri,
+        'agent-host-copilotcli:/sess-a',
+      );
+
+      db.exec('BEGIN EXCLUSIVE');
+      write.run('agentSessions.recencyHistory', recency('agent-host-copilotcli:/sess-b'));
+      assert.ok(fs.existsSync(`${stateDbPath}-journal`), 'the uncommitted write keeps a hot journal');
+      assert.notEqual(
+        computeSqliteSignature(stateDbPath),
+        idleSignature,
+        'the rollback journal invalidates the cached workspace signature',
+      );
+      const during = readAgentsWorkspaceState(stateDbPath);
+      assert.equal(during.status, 'error', 'a write in progress is reported instead of reading a live lock');
+      assert.equal(during.errorCode, 'SQLITE_BUSY');
+      db.exec('COMMIT');
+
+      const opened: string[] = [];
+      const spy = {
+        DatabaseSync: function (p: string, o?: { readOnly?: boolean }) {
+          opened.push(path.resolve(p));
+          const Ctor = rawSqlite.DatabaseSync as unknown as new (p: string, o?: object) => object;
+          return o ? new Ctor(p, o) : new Ctor(p);
+        },
+      } as unknown as ReturnType<typeof getBuiltinNodeSqlite>;
+      const after = readAgentsWorkspaceState(stateDbPath, { sqliteModule: spy });
+      assert.equal(opened.length, 1);
+      assert.notEqual(
+        opened[0].toLowerCase(),
+        path.resolve(stateDbPath).toLowerCase(),
+        'the live database is never opened',
+      );
+      assert.equal(after.status, 'ok', after.error);
+      assert.equal(after.recencyHistory[0]?.sessionUri, 'agent-host-copilotcli:/sess-b');
+      assert.equal(fs.existsSync(opened[0]), false, 'the private snapshot is removed after reading');
+      assert.deepEqual(
+        fs.readdirSync(tmpDir).sort(),
+        ['state.vscdb'],
+        'no lock, journal or copy is left beside the database',
+      );
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads committed workspace state from a private WAL snapshot', () => {
+    const rawSqlite = getBuiltinNodeSqlite() as unknown as {
+      DatabaseSync: new (p: string) => {
+        exec(sql: string): void;
+        prepare(sql: string): { run(...args: unknown[]): unknown };
+        close(): void;
+      };
+    };
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agents-wal-'));
+    const stateDbPath = path.join(tmpDir, 'state.vscdb');
+    const db = new rawSqlite.DatabaseSync(stateDbPath);
+    try {
+      db.exec('PRAGMA journal_mode=WAL');
+      db.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)');
+      db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)').run(
+        'agentSessions.recencyHistory',
+        JSON.stringify([{ session: 'agent-host-copilotcli:/wal-session', chat: null }]),
+      );
+      assert.ok(fs.statSync(`${stateDbPath}-wal`).size > 0, 'the committed row is still in the WAL');
+
+      const state = readAgentsWorkspaceState(stateDbPath);
+      assert.equal(state.status, 'ok', state.error);
+      assert.equal(state.recencyHistory[0]?.sessionUri, 'agent-host-copilotcli:/wal-session');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a state.vscdb snapshot and agent-host.db strictly read-only with node:sqlite', () => {
     const rawSqlite = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.('node:sqlite') as
       | { DatabaseSync: new (p: string) => { prepare(sql: string): { run(...args: unknown[]): unknown }; close(): void } }
       | undefined;

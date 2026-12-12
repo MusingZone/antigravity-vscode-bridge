@@ -3,6 +3,15 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.2] - 2026-12-12
+
+### Fixed
+- Read Agents Window workspace `state.vscdb` through a private file snapshot instead of opening VS Code's live rollback-journal database, avoiding reader locks that can make VS Code commits fail with `SQLITE_BUSY`.
+- Preserve the last successfully tracked chat while a workspace-state write is in progress, then retry after the database signature changes.
+
+### 简体中文摘要
+- Agents 窗口通过私有快照读取 `state.vscdb`，不再给 VS Code 正在写入的回滚日志数据库加 SQLite 读锁；写入期间暂时保留上次有效聊天状态，并在后续轮询中重试。
+
 ## [0.5.1] - 2026-12-10
 
 ### Fixed
