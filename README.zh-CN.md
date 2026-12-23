@@ -84,6 +84,22 @@ Antigravity Bridge 现已支持在 **VS Code Agents 窗口** 中运行（`capabi
 
 `agy` 未安装、未登录或被拦截时，任务会直接报错停下，不会偷偷换用其他模型，也不会替你加上 `--dangerously-skip-permissions`。
 
+### 额度重置后的适配工作流
+
+内置工作流提供可重复的 Antigravity CLI 更新与兼容性验收入口：
+
+```powershell
+node skills\gemini\scripts\agy-quota-cycle.mjs dry-run --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs install-task --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs status
+```
+
+它会按额度周期指纹去重，只选择明确批准的低成本模型，先执行只读 Bridge
+烟测，再验证固定为 **MAI Code 2 / max** 的编码会话，并把审计状态写在
+OneDrive 仓库之外。Windows 计划任务静默运行、使用当前用户、失败重试、重启后
+可恢复且保证单实例。取消、额度接口降级、脏工作区保护和发版闸门见
+[额度重置适配工作流](docs/QUOTA-RESET-WORKFLOW.md)。
+
 <details>
 <summary>为什么是 <code>/gemini</code> 而不是 <code>@gemini</code>？</summary>
 
@@ -168,6 +184,7 @@ Antigravity Bridge 现已支持在 **VS Code Agents 窗口** 中运行（`capabi
 ## 延伸阅读
 
 - [运行目录协议](docs/RUN-DIRECTORY-PROTOCOL.md)：运行目录格式、状态与警告码、内置运行器参数
+- [额度重置适配工作流](docs/QUOTA-RESET-WORKFLOW.md)：更新、烟测、MAI 适配、验收与计划运行
 - [架构说明](docs/ARCHITECTURE.md)：模块、数据流与通知策略
 - [安全说明](SECURITY.md) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md)
 

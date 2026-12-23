@@ -3,6 +3,19 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.3] - 2026-12-24
+
+### Added
+- Added an auditable quota-reset workflow that updates `agy`, uses an approved exact low-cost model, runs a read-only Bridge smoke, verifies a pinned MAI Code 2 max coding session, validates the package, and can gate the existing patch release pipeline.
+- Added persistent quota fingerprints, exact-run cancellation, resumable structured stages, MAI-stage SHA-256 baselines for existing Keep/Undo, a managed Windows Task Scheduler installer, and explicit weekly-epoch fallback metadata when `agy usage` has no quota summary.
+
+### Fixed
+- Pass a process-scoped `git safe.directory` entry for the exact run workspace to Antigravity child sessions, preventing sandboxed `git status` from failing on Windows ownership while leaving global Git configuration unchanged.
+
+### 简体中文摘要
+- 新增额度重置后的完整审计工作流：更新 `agy`、固定低成本模型烟测、验证 MAI Code 2 max 编码会话、为现有保留/撤销生成 SHA-256 基线、执行测试与发版闸门，并支持可恢复的 Windows 计划任务。
+- 只在当前 Antigravity 子进程中加入精确工作区的 `git safe.directory`，解决沙箱内 Windows 所有权报错，不改全局 Git 配置。
+
 ## [0.5.2] - 2026-12-12
 
 ### Fixed

@@ -84,6 +84,24 @@ Antigravity Bridge also activates inside the **VS Code Agents Window** (`capabil
 
 If `agy` is missing, not signed in or blocked, the task stops with a clear error. It never falls back to another model, and `--dangerously-skip-permissions` is never added for you.
 
+### Quota-reset adaptation workflow
+
+The bundled workflow adds a reproducible command for Antigravity CLI updates and
+post-reset compatibility checks:
+
+```powershell
+node skills\gemini\scripts\agy-quota-cycle.mjs dry-run --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs install-task --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs status
+```
+
+It de-duplicates quota fingerprints, selects only an exact approved low-cost model,
+runs a read-only Bridge smoke, verifies a pinned **MAI Code 2 / max** coding session,
+and writes auditable run/state files outside OneDrive. The Windows task is hidden,
+current-user, retrying, recoverable after reboot, and single-instance. See the
+[Quota-reset workflow](docs/QUOTA-RESET-WORKFLOW.md) for cancellation, fallback quota
+semantics, dirty-worktree protection and release gates.
+
 <details>
 <summary>Why <code>/gemini</code> instead of <code>@gemini</code>?</summary>
 
@@ -168,6 +186,7 @@ All commands start with **Antigravity:** in the Command Palette. The ones you'll
 ## Learn more
 
 - [Run Directory Protocol](docs/RUN-DIRECTORY-PROTOCOL.md) — run folder format, status and warning codes, bundled runner options
+- [Quota-reset workflow](docs/QUOTA-RESET-WORKFLOW.md) — auditable update, smoke, MAI adaptation, verification and scheduled execution
 - [Architecture](docs/ARCHITECTURE.md) — modules, data flow and notification policy
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 

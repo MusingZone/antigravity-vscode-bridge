@@ -269,6 +269,8 @@ export function verifyRunProcessIdentity(
       const isPythonRunner = nameLow.includes('python') && cmdLow.includes('agy_run.py');
       const isNodeBundledRunner =
         (nameLow === 'node.exe' || nameLow === 'node') && cmdLow.includes('agy-bridge-runner.mjs');
+      const isNodeQuotaWorkflow =
+        (nameLow === 'node.exe' || nameLow === 'node') && cmdLow.includes('agy-quota-cycle.mjs');
       const isConfiguredScript =
         Boolean(extraScriptName) &&
         extraScriptName.length >= 4 &&
@@ -280,12 +282,17 @@ export function verifyRunProcessIdentity(
         proc.CreationEpochSec >= startedEpoch - 60 &&
         proc.CreationEpochSec <= startedEpoch + 120;
 
-      if ((isPythonRunner || isNodeBundledRunner || isConfiguredScript) && timeMatches) {
+      if (
+        (isPythonRunner || isNodeBundledRunner || isNodeQuotaWorkflow || isConfiguredScript) &&
+        timeMatches
+      ) {
         const label = isNodeBundledRunner
           ? 'Verified agy-bridge-runner.mjs runner PID.'
-          : isPythonRunner
-            ? 'Verified agy_run.py runner PID.'
-            : `Verified ${extraScriptName} runner PID.`;
+          : isNodeQuotaWorkflow
+            ? 'Verified agy-quota-cycle.mjs workflow PID.'
+            : isPythonRunner
+              ? 'Verified agy_run.py runner PID.'
+              : `Verified ${extraScriptName} runner PID.`;
         return { verifiable: true, targetPid: proc.ProcessId, reason: label };
       }
     }

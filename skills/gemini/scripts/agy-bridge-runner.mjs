@@ -159,6 +159,18 @@ function extractCopilotOriginChatIdFromPath(dirPath) {
   return m ? m[1].toLowerCase() : null;
 }
 
+function addGitSafeDirectoryEnv(baseEnv, cwd) {
+  const env = { ...baseEnv };
+  let count = Number.parseInt(String(env.GIT_CONFIG_COUNT || '0'), 10);
+  if (!Number.isInteger(count) || count < 0) {
+    count = 0;
+  }
+  env.GIT_CONFIG_COUNT = String(count + 1);
+  env[`GIT_CONFIG_KEY_${count}`] = 'safe.directory';
+  env[`GIT_CONFIG_VALUE_${count}`] = path.resolve(cwd);
+  return env;
+}
+
 function sha256Text(text) {
   return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
@@ -1672,7 +1684,7 @@ async function cmdRun(args) {
   let exitCode = 1;
   try {
     const sp = resolveCliSpawn(cli.executablePath, agyArgv);
-    const childEnv = { ...process.env };
+    const childEnv = addGitSafeDirectoryEnv(process.env, targetCwd);
     if (sp.command !== process.execPath) {
       delete childEnv.ELECTRON_RUN_AS_NODE;
     }

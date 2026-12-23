@@ -273,6 +273,7 @@ When the user clicks **Cancel Run** (`antigravity.cancelRun`):
 2. `verifyRunProcessIdentity()` enables cancellation **only** if `summary.json` does not exist, `run_meta.json` has no `finished_at`, and either:
    - `meta.pid` is a live runner process whose creation time is within `[started_epoch - 60s, started_epoch + 120s]` and matches one of:
      - `node` / `node.exe` running `agy-bridge-runner.mjs`
+     - `node` / `node.exe` running `agy-quota-cycle.mjs`
      - `python` running `agy_run.py`
      - `node` or `python` running the basename of an explicitly configured `antigravityBridge.runnerScriptPath`
    - **or** `meta.child_pid` is a live `agy` / `agy.exe` process whose `ParentProcessId === meta.pid` or creation time is `>= started_epoch - 60s`.
