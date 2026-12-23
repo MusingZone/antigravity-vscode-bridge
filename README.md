@@ -91,6 +91,7 @@ post-reset compatibility checks:
 
 ```powershell
 node skills\gemini\scripts\agy-quota-cycle.mjs dry-run --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs simulate-update --cwd .
 node skills\gemini\scripts\agy-quota-cycle.mjs install-task --cwd .
 node skills\gemini\scripts\agy-quota-cycle.mjs status
 ```
@@ -98,7 +99,12 @@ node skills\gemini\scripts\agy-quota-cycle.mjs status
 It de-duplicates quota fingerprints, selects only an exact approved low-cost model,
 runs a read-only Bridge smoke, verifies a pinned **MAI Code 2 / max** coding session,
 and writes auditable run/state files outside OneDrive. The Windows task is hidden,
-current-user, retrying, recoverable after reboot, and single-instance. See the
+current-user, retrying, recoverable after reboot, and single-instance. The scheduler
+defaults to the Intel Friday 00:15 reset window and propagates the real workflow exit
+code into Task Scheduler. Recoverable update/smoke/MAI/verification failures can use
+one bounded MAI rescue; the same run then resumes for independent verification.
+`simulate-update` exercises the update, injected failure, rescue, resume and
+fingerprint-deduplication path in a disposable repository. See the
 [Quota-reset workflow](docs/QUOTA-RESET-WORKFLOW.md) for cancellation, fallback quota
 semantics, dirty-worktree protection and release gates.
 

@@ -3,6 +3,22 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.5] - 2026-12-24
+
+### Added
+- Added an isolated `simulate-update` command that drives Antigravity version change, Bridge smoke, MAI max coding, injected verification failure, AI rescue, exact-run resume, and quota fingerprint deduplication without touching the user's repository.
+- Added a bounded AI-rescue policy for recoverable update, smoke, MAI, and verification failures: exact MAI Code 2 max identity, one rescue per run, daily/cooldown limits, sanitized incidents, structured `result.json`, independent resume/verification gates, and a silent-by-default Paseo notification only for user action or repeated model failure. The unattended cycle budget is capped at 3000 credits total (2000 main + 1000 rescue).
+
+### Fixed
+- Make the hidden Windows scheduled-task launcher use `cscript.exe //B`, wait for Node, and propagate its exit code, so Task Scheduler retry-on-failure now covers the workflow rather than only script-host startup.
+- Default quota-cycle fallback and managed scheduling to the Intel Friday 00:15 reset window, and exclude the standalone VS Code `copilot-shim` from headless MAI rescue launches.
+- Resolve npm's Windows `copilot.cmd` shim to its Node loader before spawning, preserving multiline MAI prompts as one argument instead of failing with Copilot's "prompt was not quoted" error.
+
+### 简体中文摘要
+- 新增隔离的 `simulate-update` 全链路演练：可模拟 Antigravity 更新、注入故障、MAI AI rescue、原 run 续跑和额度指纹去重，全程不改用户仓库。
+- 计划任务启动器现在会等待 Node 并回传真实退出码，默认改为周五 00:15；受限 AI rescue 只处理可恢复的更新/烟测/MAI/验证故障，不能自行提交或发布；只有需要人工介入或同类模型连续失败时才手机提醒。
+- Windows MAI 启动会绕过 npm 的 `copilot.cmd` 参数重解析，直接调用其 Node loader，确保多行任务说明不会被误拆成多个命令参数。
+
 ## [0.5.4] - 2026-12-24
 
 ### Fixed

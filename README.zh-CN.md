@@ -90,6 +90,7 @@ Antigravity Bridge 现已支持在 **VS Code Agents 窗口** 中运行（`capabi
 
 ```powershell
 node skills\gemini\scripts\agy-quota-cycle.mjs dry-run --cwd .
+node skills\gemini\scripts\agy-quota-cycle.mjs simulate-update --cwd .
 node skills\gemini\scripts\agy-quota-cycle.mjs install-task --cwd .
 node skills\gemini\scripts\agy-quota-cycle.mjs status
 ```
@@ -97,7 +98,11 @@ node skills\gemini\scripts\agy-quota-cycle.mjs status
 它会按额度周期指纹去重，只选择明确批准的低成本模型，先执行只读 Bridge
 烟测，再验证固定为 **MAI Code 2 / max** 的编码会话，并把审计状态写在
 OneDrive 仓库之外。Windows 计划任务静默运行、使用当前用户、失败重试、重启后
-可恢复且保证单实例。取消、额度接口降级、脏工作区保护和发版闸门见
+可恢复且保证单实例；默认采用 Intel 周五 00:15 重置窗口，并把真实工作流退出码
+返回给计划任务。可恢复的更新、烟测、MAI 或验证失败可以触发一次受限 AI rescue，
+随后从同一 run ID 恢复并重新独立验收。`simulate-update` 会在一次性仓库中完整模拟
+版本更新、故障注入、救援、续跑和额度指纹去重。取消、额度接口降级、脏工作区保护
+和发版闸门见
 [额度重置适配工作流](docs/QUOTA-RESET-WORKFLOW.md)。
 
 <details>

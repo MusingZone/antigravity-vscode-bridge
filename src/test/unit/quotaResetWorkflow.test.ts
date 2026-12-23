@@ -71,6 +71,10 @@ describe('quota reset workflow policy and evidence', () => {
   it('derives stable official reset fingerprints and an explicit weekly fallback', async () => {
     const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
       deriveQuotaFingerprint: (options: Record<string, unknown>) => Record<string, unknown>;
+      migrateCompletedFallbackFingerprint: (
+        state: Record<string, unknown>,
+        quota: Record<string, unknown>,
+      ) => Record<string, unknown>;
     };
     const officialA = module.deriveQuotaFingerprint({
       usageJson: {
@@ -104,6 +108,50 @@ describe('quota reset workflow policy and evidence', () => {
     assert.deepEqual((fallbackA.warnings as Array<{ code: string }>).map(item => item.code), [
       'QUOTA_USAGE_UNAVAILABLE',
     ]);
+    const fridayDefault = module.deriveQuotaFingerprint({
+      now: new Date(2026, 11, 24, 12, 0, 0),
+      resetTime: { hour: 0, minute: 15 },
+      timeZone: 'Asia/Shanghai',
+    });
+    assert.equal(fridayDefault.reset_epoch_local, '2026-12-18T00:15');
+
+    const migration = module.migrateCompletedFallbackFingerprint(
+      {
+        last_completed_fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-21T00:15',
+        completed_fingerprints: ['weekly-local-v1:Asia/Shanghai:2026-12-21T00:15'],
+      },
+      {
+        fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-18T00:15',
+      },
+    );
+    assert.equal(migration.migrated, true);
+    assert.deepEqual(migration.completed_fingerprints, [
+      'weekly-local-v1:Asia/Shanghai:2026-12-21T00:15',
+      'weekly-local-v1:Asia/Shanghai:2026-12-18T00:15',
+    ]);
+    assert.equal(
+      module.migrateCompletedFallbackFingerprint(
+        {
+          last_completed_fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-21T00:15',
+          completed_fingerprints: migration.completed_fingerprints,
+        },
+        { fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-18T00:15' },
+      ).adopt_completed,
+      true,
+    );
+    assert.equal(
+      module.migrateCompletedFallbackFingerprint(
+        {
+          last_completed_fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-21T00:15',
+          completed_fingerprints: ['weekly-local-v1:Asia/Shanghai:2026-12-21T00:15'],
+        },
+        {
+          fingerprint: 'weekly-local-v1:Asia/Shanghai:2026-12-25T00:15',
+        },
+      ).migrated,
+      false,
+      'a later reset epoch must not inherit the previous cycle',
+    );
   });
 
   it('requires exact MAI model, max effort, bounded credits, and a session id', async () => {
@@ -127,6 +175,242 @@ describe('quota reset workflow policy and evidence', () => {
     assert.throws(
       () => module.validateMaiProof({ ...valid, max_ai_credits: 3001 }),
       /at most 3000/,
+    );
+  });
+
+  it('limits AI rescue to recoverable stages and blocks quota, identity, dirty, and release failures', async () => {
+    const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
+      loadRescuePolicy: (policyPath?: string) => Record<string, unknown>;
+      shouldRequestAiRescue: (
+        policy: Record<string, unknown>,
+        stage: string,
+        code: string,
+        dirtyEntries?: number,
+      ) => boolean;
+      rescueBudgetWithinLimit: (mainCredits: number, rescueCredits: number) => boolean;
+      validateRescueResult: (result: Record<string, unknown>) => Record<string, unknown>;
+      rescueNotificationDecision: (
+        state: Record<string, unknown>,
+        kind: string,
+        result: Record<string, unknown>,
+        threshold?: number,
+      ) => Record<string, unknown>;
+      WorkflowError: new (code: string, detail: string) => Error & { code: string };
+    };
+    const policy = module.loadRescuePolicy(
+      path.join(REPO_ROOT, 'skills', 'gemini', 'quota-rescue-policy.json'),
+    );
+    assert.equal(policy.model, 'mai-code-2');
+    assert.equal(policy.reasoning_effort, 'max');
+    assert.equal(policy.max_ai_credits, 1000);
+    assert.equal(
+      module.shouldRequestAiRescue(policy, 'verification', 'VERIFICATION_FAILED'),
+      true,
+    );
+    for (const code of [
+      'QUOTA_OR_RATE_LIMIT',
+      'MODEL_UNVERIFIED',
+      'DIRTY_WORKTREE_CONFLICT',
+      'RELEASE_WORKFLOW_FAILED',
+      'GITHUB_AUTH_REQUIRED',
+    ]) {
+      assert.equal(
+        module.shouldRequestAiRescue(policy, 'verification', code),
+        false,
+        code,
+      );
+    }
+    assert.equal(
+      module.shouldRequestAiRescue(policy, 'verification', 'VERIFICATION_FAILED', 1),
+      false,
+    );
+    assert.equal(
+      module.validateRescueResult({
+        outcome: 'resolved',
+        summary: 'A deterministic repair was verified.',
+        actions: ['focused test passed'],
+        followup: '',
+      }).outcome,
+      'resolved',
+    );
+    assert.equal(module.rescueBudgetWithinLimit(2000, 1000), true);
+    assert.equal(module.rescueBudgetWithinLimit(3000, 1000), false);
+    assert.equal(
+      module.rescueNotificationDecision(
+        {},
+        'verification:VERIFICATION_FAILED',
+        {
+          outcome: 'needs_user',
+          followup: 'Sign in to the configured Copilot account.',
+        },
+      ).notify,
+      true,
+    );
+    const repeated = {
+      rescue_events: [
+        {
+          kind: 'verification:VERIFICATION_FAILED',
+          status: 'completed',
+          outcome: 'failed',
+          no_ai: false,
+          at: new Date().toISOString(),
+        },
+        {
+          kind: 'verification:VERIFICATION_FAILED',
+          status: 'completed',
+          outcome: 'failed',
+          no_ai: false,
+          at: new Date().toISOString(),
+        },
+      ],
+    };
+    assert.equal(
+      module.rescueNotificationDecision(
+        { rescue_events: [repeated.rescue_events[0]] },
+        'verification:VERIFICATION_FAILED',
+        { outcome: 'failed', no_ai: false },
+        2,
+      ).notify,
+      false,
+    );
+    assert.equal(
+      module.rescueNotificationDecision(
+        repeated,
+        'verification:VERIFICATION_FAILED',
+        { outcome: 'failed', no_ai: false },
+        2,
+      ).notify,
+      true,
+    );
+    assert.throws(
+      () => module.validateRescueResult({
+        outcome: 'needs_user',
+        summary: 'Blocked',
+        actions: [],
+        followup: '',
+      }),
+      /concrete follow-up/,
+    );
+  });
+
+  it('rejects the VS Code GUI shim for headless MAI rescue', async () => {
+    const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
+      resolveHeadlessCopilot: (explicitPath: string) => string;
+    };
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-copilot-shim-'));
+    const shim = path.join(temp, 'copilot-shim', process.platform === 'win32' ? 'copilot.exe' : 'copilot');
+    try {
+      fs.mkdirSync(path.dirname(shim), { recursive: true });
+      fs.writeFileSync(shim, 'launcher\n', 'utf8');
+      assert.throws(
+        () => module.resolveHeadlessCopilot(shim),
+        /copilot-shim|headless/i,
+      );
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('bypasses npm CMD shims so multiline Copilot prompts stay one argument', async () => {
+    const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
+      resolveHeadlessCopilot: (explicitPath: string) => string;
+      runCommand: (
+        command: string,
+        args: string[],
+        options: Record<string, unknown>,
+      ) => Promise<{ exitCode: number; stderr: string }>;
+    };
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-copilot-cmd-'));
+    const shim = path.join(temp, 'npm', 'copilot.cmd');
+    const loader = path.join(temp, 'npm', 'node_modules', '@github', 'copilot', 'npm-loader.js');
+    const output = path.join(temp, 'argv.json');
+    try {
+      fs.mkdirSync(path.dirname(loader), { recursive: true });
+      fs.writeFileSync(shim, '@echo off\nnode npm-loader.js %*\n', 'utf8');
+      fs.writeFileSync(
+        loader,
+        "require('node:fs').writeFileSync(process.env.ARG_OUTPUT, JSON.stringify(process.argv.slice(2)));",
+        'utf8',
+      );
+      const resolved = module.resolveHeadlessCopilot(shim);
+      assert.equal(resolved, loader);
+      const result = await module.runCommand(
+        resolved,
+        ['-p', 'Read the task brief.\nThen complete it.'],
+        {
+          cwd: temp,
+          env: { ...process.env, ARG_OUTPUT: output },
+        },
+      );
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), [
+        '-p',
+        'Read the task brief.\nThen complete it.',
+      ]);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces rescue daily caps, cooldowns, and single-flight state', async () => {
+    const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
+      rescueBlockReason: (
+        state: Record<string, unknown>,
+        kind: string,
+        policy: Record<string, unknown>,
+        runId: string,
+      ) => string | null;
+    };
+    const policy = {
+      max_per_day: 2,
+      cooldown_minutes: 60,
+      no_ai_cooldown_minutes: 15,
+      timeout_minutes: 30,
+    };
+    const recent = {
+      rescue_events: [{
+        at: new Date(Date.now() - 5 * 60_000).toISOString(),
+        kind: 'verification:VERIFICATION_FAILED',
+        status: 'completed',
+        outcome: 'resolved',
+      }],
+    };
+    assert.match(
+      module.rescueBlockReason(
+        recent,
+        'verification:VERIFICATION_FAILED',
+        policy,
+        'run-1',
+      ) || '',
+      /cooldown/,
+    );
+    assert.match(
+      module.rescueBlockReason(
+        {
+          rescue_events: [{
+            at: new Date().toISOString(),
+            kind: 'other',
+            status: 'running',
+          }],
+        },
+        'verification:VERIFICATION_FAILED',
+        policy,
+        'run-2',
+      ) || '',
+      /in flight/,
+    );
+    const noAi = {
+      rescue_events: [{
+        at: new Date(Date.now() - 5 * 60_000).toISOString(),
+        kind: 'update:AGY_UPDATE_FAILED',
+        status: 'completed',
+        outcome: 'failed',
+        no_ai: true,
+      }],
+    };
+    assert.match(
+      module.rescueBlockReason(noAi, 'update:AGY_UPDATE_FAILED', policy, 'run-3') || '',
+      /cooldown/,
     );
   });
 
@@ -184,17 +468,19 @@ describe('quota reset workflow policy and evidence', () => {
     const xml = module.buildTaskXml({
       taskName: 'Antigravity Bridge\\Quota Reset Adaptation',
       userSid: 'S-1-5-21-1',
-      startBoundary: '2026-12-28T00:15:00',
-      weekday: 1,
-      commandPath: 'C:\\Windows\\System32\\wscript.exe',
-      taskArguments: '"C:\\Temp\\run-quota-cycle.vbs"',
+      startBoundary: '2026-12-25T00:15:00',
+      weekday: 5,
+      commandPath: 'C:\\Windows\\System32\\cscript.exe',
+      taskArguments: '//nologo //B "C:\\Temp\\run-quota-cycle.vbs"',
     });
     assert.match(xml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
     assert.match(xml, /<RestartOnFailure>/);
     assert.match(xml, /<Hidden>true<\/Hidden>/);
     assert.match(xml, /<RunOnlyIfNetworkAvailable>true<\/RunOnlyIfNetworkAvailable>/);
     assert.match(xml, /<StartWhenAvailable>true<\/StartWhenAvailable>/);
-    assert.match(xml, /wscript\.exe/);
+    assert.match(xml, /cscript\.exe/);
+    assert.match(xml, /\/\/nologo \/\/B/);
+    assert.match(xml, /<Friday \/>/);
 
     const launcher = module.buildHiddenLauncherVbs('C:\\Program Files\\nodejs\\node.exe', [
       'C:\\repo\\skills\\gemini\\scripts\\agy-quota-cycle.mjs',
@@ -206,7 +492,32 @@ describe('quota reset workflow policy and evidence', () => {
       launcher,
       /command = Chr\(34\) & "C:\\Program Files\\nodejs\\node\.exe" & Chr\(34\)/,
     );
-    assert.match(launcher, /shell\.Run command, 0, False/);
+    assert.match(launcher, /exitCode = shell\.Run\(command, 0, True\)/);
+    assert.match(launcher, /WScript\.Quit exitCode/);
+  });
+
+  it('propagates the workflow child exit code through the Windows script host', {
+    skip: process.platform !== 'win32',
+  }, async () => {
+    const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
+      buildHiddenLauncherVbs: (nodePath: string, args: string[]) => string;
+    };
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-cscript-'));
+    const launcher = path.join(temp, 'launcher.vbs');
+    try {
+      fs.writeFileSync(
+        launcher,
+        module.buildHiddenLauncherVbs(process.execPath, ['-e', 'process.exit(11)']),
+        'utf8',
+      );
+      const result = spawnSync('cscript.exe', ['//nologo', '//B', launcher], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(result.status, 11, result.stderr || result.stdout);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it('allows the VS Code cancel gate to identify the exact workflow PID', () => {
@@ -296,6 +607,69 @@ describe('quota reset workflow policy and evidence', () => {
 });
 
 describe('quota reset workflow command integration', () => {
+  it('simulates an Antigravity update, AI rescue, exact resume, and quota dedupe end to end', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-update-sim-test-'));
+    const simulation = path.join(temp, 'simulation');
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [
+          WORKFLOW_SCRIPT,
+          'simulate-update',
+          '--cwd',
+          REPO_ROOT,
+          '--simulation-dir',
+          simulation,
+          '--keep-simulation',
+          '--json',
+        ],
+        {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 60_000,
+        },
+      );
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const report = JSON.parse(result.stdout) as {
+        status: string;
+        update: { changed: boolean; before_version: string; after_version: string; update_count: number };
+        smoke: { status: string; model: string };
+        mai: { arguments_verified: boolean; model: string; effort: string; max_ai_credits: number };
+        ai_rescue: {
+          exercised: boolean;
+          outcome: string;
+          max_ai_credits: number;
+          incident_directory_verified: boolean;
+        };
+        resume: { status: string };
+        duplicate: { status: string };
+        reset_day: string;
+      };
+      assert.equal(report.status, 'ok');
+      assert.deepEqual(report.update, {
+        before_version: '1.6.3',
+        after_version: '1.6.4',
+        changed: true,
+        update_count: 1,
+      });
+      assert.equal(report.smoke.model, 'gemini-4-hydrogen-low');
+      assert.equal(report.mai.model, 'mai-code-2');
+      assert.equal(report.mai.effort, 'max');
+      assert.equal(report.mai.max_ai_credits, 2000);
+      assert.equal(report.mai.arguments_verified, true);
+      assert.equal(report.ai_rescue.exercised, true);
+      assert.equal(report.ai_rescue.outcome, 'resolved');
+      assert.equal(report.ai_rescue.max_ai_credits, 1000);
+      assert.equal(report.ai_rescue.incident_directory_verified, true);
+      assert.equal(report.resume.status, 'ok');
+      assert.equal(report.duplicate.status, 'skipped_duplicate');
+      assert.equal(report.reset_day, 'FRI');
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it('dry-runs against an explicit fake CLI and records fallback limitations', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-dry-run-'));
     const fakeCli = path.join(temp, 'fake-agy.mjs');

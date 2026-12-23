@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "enabled": true,
+  "model": "mai-code-2",
+  "reasoning_effort": "max",
+  "max_ai_credits": 1000,
+  "max_per_day": 2,
+  "cooldown_minutes": 60,
+  "no_ai_cooldown_minutes": 15,
+  "timeout_minutes": 30,
+  "notify_after_model_failures": 2,
+  "eligible_stages": [
+    "update",
+    "gemini_smoke",
+    "mai_code",
+    "verification"
+  ],
+  "excluded_codes": [
+    "CANCELLED",
+    "QUOTA_OR_RATE_LIMIT",
+    "MODEL_UNVERIFIED",
+    "MODEL_NOT_AVAILABLE",
+    "MODEL_POLICY_EXHAUSTED",
+    "SMOKE_MODEL_MISMATCH",
+    "SMOKE_RUN_WARNING_BLOCKED",
+    "DIRTY_WORKTREE_CONFLICT",
+    "DIRTY_WORKTREE_RELEASE_BLOCKED",
+    "GITHUB_AUTH_REQUIRED",
+    "GITHUB_ACCOUNT_MISMATCH",
+    "SECRET_SCAN_FAILED"
+  ]
+}

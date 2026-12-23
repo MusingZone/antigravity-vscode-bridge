@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(SCRIPT_PATH);
 const DEFAULT_MODEL_POLICY_PATH = path.resolve(SCRIPT_DIR, '..', 'quota-model-policy.json');
+const DEFAULT_RESCUE_POLICY_PATH = path.resolve(SCRIPT_DIR, '..', 'quota-rescue-policy.json');
 const DEFAULT_RUNNER_PATH = path.join(SCRIPT_DIR, 'agy-bridge-runner.mjs');
 const TASK_DESCRIPTION =
   'Antigravity Bridge quota-reset adaptation workflow (schema v1; managed by agy-quota-cycle.mjs)';
@@ -18,6 +19,9 @@ const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
 const MAI_MODEL = 'mai-code-2';
 const MAI_EFFORT = 'max';
 const MAI_CREDIT_LIMIT = 3000;
+const MAI_STAGE_CREDIT_LIMIT = 2000;
+const MAI_RESCUE_CREDIT_LIMIT = 1000;
+const DEFAULT_RESET_DAY = 'FRI';
 const MODEL_WARNING_RE =
   /\bMODEL_DOWNGRADE(?:_ACTIVE)?\b|\bMODEL_SELECTION_MISMATCH\b|\bPROXY_FALLBACK\b|\b429\b|RESOURCE_EXHAUSTED|spending[\s_-]+limit|quota[\s_-]+(?:exceeded|exhausted|limit|reached)|rate[\s_-]+limit|usage[\s_-]+limit/i;
 const SECRET_PATTERNS = [
@@ -26,6 +30,7 @@ const SECRET_PATTERNS = [
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bAKIA[0-9A-Z]{16}\b/,
 ];
+const RESCUE_OUTCOMES = new Set(['resolved', 'failed', 'needs_user', 'not_needed']);
 
 export class WorkflowError extends Error {
   constructor(code, detail, data = null) {
@@ -238,6 +243,77 @@ function resolveExecutable(name, explicitPath) {
   return name;
 }
 
+export function resolveHeadlessCopilot(explicitPath = '') {
+  const checked = [];
+  const accept = candidate => {
+    if (!candidate) {
+      return false;
+    }
+    const resolved = path.resolve(expandEnvPath(candidate));
+    checked.push(resolved);
+    if (!isRegularFile(resolved) || resolved.toLowerCase().includes(`${path.sep}copilot-shim${path.sep}`)) {
+      return false;
+    }
+    if (path.extname(resolved).toLowerCase() === '.cmd') {
+      const loader = path.join(
+        path.dirname(resolved),
+        'node_modules',
+        '@github',
+        'copilot',
+        'npm-loader.js',
+      );
+      checked.push(loader);
+      return isRegularFile(loader) ? loader : false;
+    }
+    return resolved;
+  };
+  if (explicitPath?.trim()) {
+    const selected = accept(explicitPath.trim());
+    if (!selected) {
+      throw new WorkflowError('COPILOT_HEADLESS_NOT_FOUND', `Configured headless Copilot CLI is unavailable: ${explicitPath}`, {
+        checked,
+      });
+    }
+    return selected;
+  }
+  if (process.env.COPILOT_CLI_PATH?.trim()) {
+    const selected = accept(process.env.COPILOT_CLI_PATH.trim());
+    if (selected) {
+      return selected;
+    }
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    for (const candidate of [
+      path.join(appData, 'npm', 'copilot.cmd'),
+      path.join(appData, 'npm', 'copilot.exe'),
+    ]) {
+      const selected = accept(candidate);
+      if (selected) {
+        return selected;
+      }
+    }
+  }
+  const names = process.platform === 'win32' ? ['copilot.cmd', 'copilot.exe'] : ['copilot'];
+  for (const raw of (process.env.PATH || process.env.Path || '').split(path.delimiter)) {
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1').trim();
+    if (!dir) {
+      continue;
+    }
+    for (const name of names) {
+      const selected = accept(path.join(dir, name));
+      if (selected) {
+        return selected;
+      }
+    }
+  }
+  throw new WorkflowError(
+    'COPILOT_HEADLESS_NOT_FOUND',
+    'No standalone headless Copilot CLI was found; the VS Code copilot-shim GUI launcher is intentionally excluded.',
+    { checked },
+  );
+}
+
 function addGitSafeDirectoryEnv(baseEnv, cwd) {
   const env = { ...baseEnv };
   let count = Number.parseInt(String(env.GIT_CONFIG_COUNT || '0'), 10);
@@ -321,10 +397,22 @@ export async function runCommand(
       forced = true;
       timedOut = reason === 'timeout';
       cancelled = reason === 'cancel';
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // Process already exited.
+      if (process.platform === 'win32') {
+        try {
+          spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+            timeout: 30_000,
+          });
+        } catch {
+          // Process already exited.
+        }
+      } else {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Process already exited.
+        }
       }
     };
     if (timeoutMs > 0) {
@@ -472,7 +560,7 @@ function collectResetEvidence(value, keyPath = []) {
 }
 
 function parseWeekday(raw) {
-  const day = String(raw || 'MON').trim().toUpperCase();
+  const day = String(raw || DEFAULT_RESET_DAY).trim().toUpperCase();
   const names = {
     SUN: 0,
     SUNDAY: 0,
@@ -522,7 +610,7 @@ export function deriveQuotaFingerprint(options = {}) {
       };
     }
   }
-  const weekday = options.resetWeekday ?? 1;
+  const weekday = options.resetWeekday ?? 5;
   const time = options.resetTime ?? { hour: 0, minute: 15 };
   const start = new Date(now);
   const daysBack = (start.getDay() - weekday + 7) % 7;
@@ -549,6 +637,56 @@ export function deriveQuotaFingerprint(options = {}) {
         detail: 'agy usage did not expose stable reset metadata; using a persistent local weekly epoch.',
       },
     ],
+  };
+}
+
+function parseWeeklyFallbackFingerprint(raw) {
+  const match = /^weekly-local-v1:(.+):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})$/.exec(String(raw || ''));
+  if (!match) {
+    return null;
+  }
+  const [year, month, day, hour, minute] = match[2]
+    .match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/)
+    .slice(1)
+    .map(Number);
+  return {
+    fingerprint: raw,
+    timezone: match[1],
+    local_epoch: match[2],
+    calendar_ms: Date.UTC(year, month - 1, day, hour, minute),
+  };
+}
+
+export function migrateCompletedFallbackFingerprint(state, quota) {
+  const current = parseWeeklyFallbackFingerprint(quota?.fingerprint);
+  const previous = parseWeeklyFallbackFingerprint(state?.last_completed_fingerprint);
+  if (
+    !current ||
+    !previous ||
+    current.timezone !== previous.timezone ||
+    previous.calendar_ms <= current.calendar_ms ||
+    previous.calendar_ms - current.calendar_ms >= 7 * 86_400_000
+  ) {
+    return { migrated: false, current: current?.fingerprint || null, previous: previous?.fingerprint || null };
+  }
+  const completed = Array.isArray(state.completed_fingerprints) ? [...state.completed_fingerprints] : [];
+  if (!completed.includes(previous.fingerprint)) {
+    return { migrated: false, reason: 'previous fingerprint is not in completed history' };
+  }
+  if (completed.includes(current.fingerprint)) {
+    return {
+      migrated: false,
+      adopt_completed: true,
+      previous: previous.fingerprint,
+      current: current.fingerprint,
+    };
+  }
+  completed.push(current.fingerprint);
+  return {
+    migrated: true,
+    previous: previous.fingerprint,
+    current: current.fingerprint,
+    completed_fingerprints: completed.slice(-52),
   };
 }
 
@@ -826,6 +964,272 @@ function rememberState(stateDir, update) {
   state.updated_at = nowIso();
   writeJsonAtomic(path.join(stateDir, 'state.json'), state);
   return state;
+}
+
+export function loadRescuePolicy(policyPath = DEFAULT_RESCUE_POLICY_PATH) {
+  const resolved = path.resolve(expandEnvPath(policyPath));
+  const policy = safeReadJson(resolved);
+  if (
+    policy.schema_version !== 1 ||
+    policy.enabled !== true ||
+    policy.model !== MAI_MODEL ||
+    policy.reasoning_effort !== MAI_EFFORT
+  ) {
+    throw new WorkflowError('INVALID_RESCUE_POLICY', 'Rescue policy must pin MAI Code 2 max.', {
+      policy_path: resolved,
+    });
+  }
+  if (
+    !Number.isInteger(policy.max_ai_credits) ||
+    policy.max_ai_credits <= 0 ||
+    policy.max_ai_credits > MAI_RESCUE_CREDIT_LIMIT
+  ) {
+    throw new WorkflowError('INVALID_RESCUE_POLICY', `Rescue credit limit must be at most ${MAI_RESCUE_CREDIT_LIMIT}.`, {
+      policy_path: resolved,
+    });
+  }
+  for (const key of ['max_per_day', 'cooldown_minutes', 'no_ai_cooldown_minutes', 'timeout_minutes']) {
+    if (!Number.isInteger(policy[key]) || policy[key] <= 0) {
+      throw new WorkflowError('INVALID_RESCUE_POLICY', `Rescue policy field ${key} must be a positive integer.`, {
+        policy_path: resolved,
+      });
+    }
+  }
+  if (
+    !Number.isInteger(policy.notify_after_model_failures) ||
+    policy.notify_after_model_failures < 2
+  ) {
+    throw new WorkflowError(
+      'INVALID_RESCUE_POLICY',
+      'notify_after_model_failures must be at least 2.',
+      { policy_path: resolved },
+    );
+  }
+  if (
+    !Array.isArray(policy.eligible_stages) ||
+    policy.eligible_stages.length === 0 ||
+    !Array.isArray(policy.excluded_codes)
+  ) {
+    throw new WorkflowError('INVALID_RESCUE_POLICY', 'Rescue policy stage/code lists are invalid.', {
+      policy_path: resolved,
+    });
+  }
+  return { ...policy, path: resolved };
+}
+
+function sanitizeRescueText(value, limit = 4000) {
+  let text = String(value ?? '');
+  text = text.replace(
+    /[A-Za-z]:[\\/](?:[^\\/\s,;]+[\\/])*[^\\/\s,;]+/g,
+    '[local-path]',
+  );
+  text = text.replace(
+    /(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})/g,
+    '[secret-redacted]',
+  );
+  return text.trim().slice(0, limit);
+}
+
+export function shouldRequestAiRescue(policy, stage, code, dirtyEntries = 0) {
+  if (!policy?.enabled || dirtyEntries > 0 || !policy.eligible_stages?.includes(stage)) {
+    return false;
+  }
+  if (policy.excluded_codes?.includes(code)) {
+    return false;
+  }
+  return !(
+    String(code).startsWith('RELEASE_') ||
+    String(code).startsWith('GITHUB_') ||
+    String(code).startsWith('INVALID_')
+  );
+}
+
+export function rescueBudgetWithinLimit(mainCredits, rescueCredits) {
+  return (
+    Number.isInteger(mainCredits) &&
+    Number.isInteger(rescueCredits) &&
+    mainCredits > 0 &&
+    rescueCredits > 0 &&
+    mainCredits + rescueCredits <= MAI_CREDIT_LIMIT
+  );
+}
+
+export function validateRescueResult(result) {
+  if (!result || typeof result !== 'object' || !RESCUE_OUTCOMES.has(result.outcome)) {
+    throw new WorkflowError('AI_RESCUE_INVALID_RESULT', 'AI rescue result.json is missing a supported outcome.');
+  }
+  const summary = sanitizeRescueText(result.summary, 600);
+  if (!summary) {
+    throw new WorkflowError('AI_RESCUE_INVALID_RESULT', 'AI rescue result.json requires a summary.');
+  }
+  const followup = sanitizeRescueText(result.followup, 300);
+  if (result.outcome === 'needs_user' && !followup) {
+    throw new WorkflowError('AI_RESCUE_INVALID_RESULT', 'AI rescue needs_user requires one concrete follow-up action.');
+  }
+  return {
+    outcome: result.outcome,
+    summary,
+    actions: Array.isArray(result.actions)
+      ? result.actions.slice(0, 30).map(item => sanitizeRescueText(item, 500))
+      : [],
+    followup,
+  };
+}
+
+export function rescueNotificationDecision(state, kind, result, threshold = 2) {
+  if (result?.outcome === 'needs_user' && result.followup) {
+    return {
+      notify: true,
+      reason: 'needs_user',
+      state: `AI rescue needs one action: ${sanitizeRescueText(result.followup, 240)}`,
+    };
+  }
+  if (result?.outcome !== 'failed' || result.no_ai === true) {
+    return { notify: false, reason: 'silent-result' };
+  }
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const failures = (state.rescue_events || []).filter(event => {
+    const at = Date.parse(event.at);
+    return event.kind === kind &&
+      event.status === 'completed' &&
+      event.outcome === 'failed' &&
+      event.no_ai !== true &&
+      Number.isFinite(at) &&
+      at >= cutoff;
+  });
+  if (failures.length >= threshold) {
+    return {
+      notify: true,
+      reason: 'repeated_failure',
+      state: `AI rescue failed ${failures.length} verified attempts; the exact workflow remains blocked`,
+    };
+  }
+  return { notify: false, reason: 'failure-held-for-retry', failures: failures.length };
+}
+
+function defaultRescueNotifierPath() {
+  if (process.env.PASEO_PUSH_SCRIPT?.trim()) {
+    return expandEnvPath(process.env.PASEO_PUSH_SCRIPT.trim());
+  }
+  return path.join(
+    os.homedir(),
+    '.copilot',
+    'skills',
+    'paseo-phone-push',
+    'scripts',
+    'paseo_push.py',
+  );
+}
+
+async function maybeNotifyRescue(run, options, kind, rescue, policy) {
+  const state = parseState(options.stateDir);
+  const decision = rescueNotificationDecision(
+    state,
+    kind,
+    rescue,
+    policy.notify_after_model_failures || 2,
+  );
+  if (!decision.notify) {
+    return {
+      attempted: false,
+      ...decision,
+    };
+  }
+  const notifier = path.resolve(options.rescueNotifierPath || defaultRescueNotifierPath());
+  if (!isRegularFile(notifier)) {
+    return {
+      attempted: false,
+      ...decision,
+      delivery: 'unavailable',
+    };
+  }
+  const python = options.pythonPath ? expandEnvPath(options.pythonPath) : 'python';
+  const result = await runCommand(python, [
+    notifier,
+    '--prefix',
+    '【Antigravity】',
+    '--run-id',
+    run.id,
+    '--stage',
+    'final',
+    '--state',
+    decision.state,
+    '--no-terminal',
+  ], {
+    cwd: run.cwd,
+    env: process.env,
+    timeoutMs: 90_000,
+    stdoutPath: path.join(run.runDir, 'rescue-notification.stdout.log'),
+    stderrPath: path.join(run.runDir, 'rescue-notification.stderr.log'),
+  });
+  return {
+    attempted: true,
+    ...decision,
+    exit_code: result.exitCode,
+    delivery: result.stdout.trim().split(/\r?\n/).pop() || (result.exitCode === 0 ? 'accepted' : 'failed'),
+  };
+}
+
+export function rescueBlockReason(state, kind, policy, runId) {
+  const now = Date.now();
+  const events = Array.isArray(state.rescue_events) ? state.rescue_events : [];
+  const perDay = events.filter(event => {
+    const at = Date.parse(event.at);
+    return Number.isFinite(at) && at >= now - 86_400_000 && event.no_ai !== true;
+  });
+  if (perDay.length >= policy.max_per_day) {
+    return `daily rescue cap ${policy.max_per_day} reached`;
+  }
+  for (const event of [...events].reverse()) {
+    if (event.status === 'running') {
+      const at = Date.parse(event.at);
+      if (
+        Number.isFinite(at) &&
+        at + (2 * policy.timeout_minutes + 5) * 60_000 > now
+      ) {
+        return `another AI rescue is in flight (${path.basename(event.incident || runId)})`;
+      }
+    }
+    if (event.kind !== kind) {
+      continue;
+    }
+    const at = Date.parse(event.at);
+    const cooldown = event.no_ai === true
+      ? policy.no_ai_cooldown_minutes
+      : policy.cooldown_minutes;
+    if (Number.isFinite(at) && at + cooldown * 60_000 > now) {
+      return `cooldown for ${kind}`;
+    }
+  }
+  return null;
+}
+
+function upsertRescueEvent(stateDir, incident, fields) {
+  const state = parseState(stateDir);
+  const events = Array.isArray(state.rescue_events) ? [...state.rescue_events] : [];
+  const index = events.findIndex(event => event.incident === incident);
+  if (index >= 0) {
+    events[index] = { ...events[index], ...fields };
+  } else {
+    events.push({ incident, ...fields });
+  }
+  const weekAgo = Date.now() - 7 * 86_400_000;
+  return rememberState(stateDir, {
+    rescue_events: events
+      .filter(event => !Number.isFinite(Date.parse(event.at)) || Date.parse(event.at) >= weekAgo)
+      .slice(-100),
+  });
+}
+
+function lastFailedStage(run) {
+  const entries = Object.entries(run.workflow.stages || {});
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const [stage, result] = entries[index];
+    if (result?.status === 'error') {
+      return { stage, result };
+    }
+  }
+  return null;
 }
 
 export function validateProbeRun(runDir, expectedModel) {
@@ -1152,7 +1556,7 @@ async function runMaiStage(run, options) {
     const proof = validateMaiProof(safeReadJson(expandEnvPath(options.maiProof.trim())));
     return { source: 'imported-proof', ...proof };
   }
-  const copilot = resolveExecutable('copilot', options.copilotPath);
+  const copilot = resolveHeadlessCopilot(options.copilotPath);
   const sessionId = crypto.randomUUID();
   const outputPath = path.join(run.runDir, 'mai-session.jsonl');
   const usagePath = path.join(run.runDir, 'mai-usage.json');
@@ -1169,8 +1573,7 @@ async function runMaiStage(run, options) {
     '--reasoning-effort',
     MAI_EFFORT,
     '--max-ai-credits',
-    String(MAI_CREDIT_LIMIT),
-    '--trust-folder',
+    String(MAI_STAGE_CREDIT_LIMIT),
     '--no-ask-user',
     '--no-auto-update',
     '--no-color',
@@ -1225,6 +1628,329 @@ async function runMaiStage(run, options) {
     usage_file: usagePath,
     output_file: outputPath,
   };
+}
+
+function buildAiRescueBrief(run, stage, failure, incidentDir, policy) {
+  const evidencePath = path.join(incidentDir, 'evidence.json');
+  const briefPath = path.join(incidentDir, 'brief.md');
+  const resultPath = path.join(incidentDir, 'result.json');
+  const evidence = {
+    run_id: run.id,
+    stage,
+    error_code: failure.code,
+    detail: sanitizeRescueText(failure.detail, 1200),
+    antigravity_before: run.workflow.stages?.update?.before_version || null,
+    antigravity_after: run.workflow.stages?.update?.after_version || null,
+    selected_model: run.context?.model || null,
+    quota_source: run.context?.quota?.source || null,
+    quota_fingerprint: run.context?.quota?.fingerprint || null,
+    workflow_file: path.join(run.runDir, 'workflow.json'),
+    baseline_file: path.join(run.runDir, 'pre-existing-status.txt'),
+  };
+  writeJsonAtomic(evidencePath, evidence);
+  const stageRequirements = stage === 'mai_code'
+    ? [
+        '## Original MAI coding-stage requirements',
+        '',
+        buildMaiPrompt(run),
+      ]
+    : [];
+  writeText(
+    briefPath,
+    [
+      `# Quota-reset workflow AI rescue: ${stage} / ${failure.code}`,
+      '',
+      `- Deadline: ${policy.timeout_minutes} minutes.`,
+      `- Run ID: ${run.id}`,
+      '- This is a single bounded recovery session. Do not create subagents or any other AI session.',
+      '',
+      '## Objective',
+      '',
+      'Diagnose and minimally repair the verified workflow failure so the same exact run can be resumed.',
+      'Preserve all pre-existing user changes and do not modify unrelated behavior.',
+      '',
+      '## Required checks',
+      '',
+      '1. Read `JOURNAL.md`, `docs/QUOTA-RESET-WORKFLOW.md`, the workflow script, focused tests, and the sanitized evidence.',
+      '2. Fix only a repository/tooling/configuration cause that can be independently tested.',
+      '3. Run the smallest focused tests and the normal repository verification commands needed to prove the repair.',
+      '4. Never retry or hide quota/rate-limit, model mismatch, authentication, dirty-worktree, or release errors.',
+      '5. Never commit, push, tag, publish, switch gh accounts, send a phone push, or start another model.',
+      '6. Do not claim success until local commands and state evidence prove it.',
+      '',
+      ...stageRequirements,
+      '',
+      '## Mandatory result',
+      '',
+      `Write UTF-8 JSON to ${resultPath} with exactly this contract:`,
+      '',
+      '```json',
+      '{"outcome":"resolved | failed | needs_user | not_needed","summary":"short privacy-safe result","actions":["verified actions"],"followup":"one action only, or empty"}',
+      '```',
+      '',
+      'Use `needs_user` only for one concrete required human action. A successful result only authorizes the parent workflow to resume; it cannot authorize release.',
+      '',
+      `Evidence: ${evidencePath}`,
+      `Original workflow: ${path.join(run.runDir, 'workflow.json')}`,
+    ].join('\n'),
+  );
+  return { briefPath, evidencePath, resultPath };
+}
+
+async function runAiRescue(run, options, stage, originalError) {
+  const policy = loadRescuePolicy(options.rescuePolicyPath || DEFAULT_RESCUE_POLICY_PATH);
+  const code = originalError instanceof WorkflowError ? originalError.code : 'UNEXPECTED_ERROR';
+  const reservedMainCredits = Number(
+    run.workflow.stages?.mai_code?.max_ai_credits || MAI_STAGE_CREDIT_LIMIT,
+  );
+  if (!rescueBudgetWithinLimit(reservedMainCredits, policy.max_ai_credits)) {
+    return {
+      attempted: false,
+      outcome: 'blocked',
+      detail: `AI rescue would exceed the ${MAI_CREDIT_LIMIT}-credit cumulative run ceiling.`,
+      code: 'AI_RESCUE_BUDGET_BLOCKED',
+      reserved_main_credits: reservedMainCredits,
+      rescue_credit_limit: policy.max_ai_credits,
+    };
+  }
+  if (
+    options.noAiRescue ||
+    !shouldRequestAiRescue(policy, stage, code, run.baseline?.entries?.length || 0)
+  ) {
+    return {
+      attempted: false,
+      outcome: 'not_eligible',
+      detail: options.noAiRescue ? 'AI rescue disabled for this run' : 'Failure is not eligible for AI rescue.',
+    };
+  }
+  if (run.workflow.rescue_attempts >= 1) {
+    return {
+      attempted: false,
+      outcome: 'blocked',
+      detail: 'This exact run already used its single AI rescue attempt.',
+    };
+  }
+  const state = parseState(options.stateDir);
+  const kind = `${stage}:${code}`;
+  const blocked = rescueBlockReason(state, kind, policy, run.id);
+  if (blocked) {
+    return { attempted: false, outcome: 'blocked', detail: blocked };
+  }
+  let copilot;
+  try {
+    copilot = resolveHeadlessCopilot(options.copilotPath);
+  } catch (error) {
+    const incidentRoot = path.join(options.stateDir, 'rescue', 'incidents');
+    fs.mkdirSync(incidentRoot, { recursive: true });
+    const incident = path.join(
+      incidentRoot,
+      `${new Date().toISOString().replace(/[-:.]/g, '').slice(0, 15)}-${stage}-${code}-noai`,
+    );
+    fs.mkdirSync(incident, { recursive: false });
+    const detail = sanitizeRescueText(error.message, 800);
+    writeJsonAtomic(path.join(incident, 'evidence.json'), {
+      run_id: run.id,
+      stage,
+      code,
+      outcome: 'no_ai',
+      detail,
+    });
+    upsertRescueEvent(options.stateDir, incident, {
+      at: nowIso(),
+      kind,
+      run_id: run.id,
+      stage,
+      code,
+      status: 'completed',
+      completed_at: nowIso(),
+      outcome: 'failed',
+      no_ai: true,
+      detail,
+    });
+    run.workflow.rescue_attempts = (run.workflow.rescue_attempts || 0) + 1;
+    run.workflow.rescue = {
+      status: 'blocked',
+      outcome: 'blocked',
+      detail,
+      incident,
+      code: error.code,
+      no_ai: true,
+      finished_at: nowIso(),
+    };
+    writeJsonAtomic(path.join(run.runDir, 'workflow.json'), run.workflow);
+    return {
+      attempted: false,
+      outcome: 'blocked',
+      detail,
+      code: error.code,
+      no_ai: true,
+      incident,
+    };
+  }
+  const incidentRoot = path.join(options.stateDir, 'rescue', 'incidents');
+  fs.mkdirSync(incidentRoot, { recursive: true });
+  const incident = path.join(
+    incidentRoot,
+    `${new Date().toISOString().replace(/[-:.]/g, '').slice(0, 15)}-${stage}-${code}`,
+  );
+  fs.mkdirSync(incident, { recursive: false });
+  const incidentFiles = buildAiRescueBrief(run, stage, {
+    code,
+    detail: originalError.message,
+  }, incident, policy);
+  const sessionId = crypto.randomUUID();
+  const startedAt = nowIso();
+  upsertRescueEvent(options.stateDir, incident, {
+    at: startedAt,
+    kind,
+    run_id: run.id,
+    stage,
+    code,
+    session_id: sessionId,
+    status: 'running',
+    model: policy.model,
+    reasoning_effort: policy.reasoning_effort,
+  });
+  run.workflow.rescue_attempts = (run.workflow.rescue_attempts || 0) + 1;
+  run.workflow.rescue = {
+    status: 'running',
+    incident,
+    session_id: sessionId,
+    started_at: startedAt,
+    stage,
+    code,
+  };
+  writeJsonAtomic(path.join(run.runDir, 'workflow.json'), run.workflow);
+  const outputPath = path.join(incident, 'copilot-output.jsonl');
+  const usagePath = path.join(incident, 'copilot-usage.json');
+  const args = [
+    '-C',
+    run.cwd,
+    '--add-dir',
+    incident,
+    '--session-id',
+    sessionId,
+    '--name',
+    `${run.id}-ai-rescue-${stage}`,
+    '--model',
+    policy.model,
+    '--reasoning-effort',
+    policy.reasoning_effort,
+    '--max-ai-credits',
+    String(policy.max_ai_credits),
+    '--no-ask-user',
+    '--no-auto-update',
+    '--no-color',
+    '--output-format',
+    'json',
+    '--usage-output-file',
+    usagePath,
+    '--allow-tool=write',
+    '--allow-tool=shell(node:*)',
+    '--allow-tool=shell(npm:*)',
+    '--allow-tool=shell(npx:*)',
+    '--allow-tool=shell(git:*)',
+    '--allow-tool=shell(powershell:*)',
+    '--deny-tool=shell(git push)',
+    '--deny-tool=shell(git tag)',
+    '--deny-tool=shell(gh:*)',
+    '--deny-tool=task',
+    '--deny-tool=run_dynamic_workflow',
+    '-p',
+    `Read ${incidentFiles.briefPath} and complete the bounded AI rescue autonomously. Write ${incidentFiles.resultPath} exactly as instructed.`,
+  ];
+  const rescueEnv = addGitSafeDirectoryEnv(process.env, run.cwd);
+  delete rescueEnv.GH_TOKEN;
+  delete rescueEnv.GITHUB_TOKEN;
+  rescueEnv.AGY_AI_RESCUE_INCIDENT = incident;
+  let commandResult;
+  let rescueResult;
+  let proof;
+  let noAi = false;
+  try {
+    commandResult = await runCommand(copilot, args, {
+      cwd: run.cwd,
+      env: rescueEnv,
+      timeoutMs: policy.timeout_minutes * 60_000,
+      cancelPath: path.join(run.runDir, 'cancel.json'),
+      stdoutPath: outputPath,
+      stderrPath: path.join(incident, 'copilot.stderr.log'),
+    });
+    if (commandResult.cancelled) {
+      noAi = true;
+      throw new WorkflowError('CANCELLED', 'AI rescue was cancelled.');
+    }
+    if (commandResult.timedOut) {
+      noAi = true;
+      throw new WorkflowError('AI_RESCUE_TIMEOUT', `AI rescue timed out after ${policy.timeout_minutes} minutes.`);
+    }
+    if (commandResult.exitCode !== 0) {
+      noAi = true;
+      commandFailure('AI_RESCUE_FAILED', commandResult, 'AI rescue process failed to start or complete.');
+    }
+    proof = readMaiSessionProof(sessionId);
+    if (!isRegularFile(incidentFiles.resultPath)) {
+      noAi = true;
+      throw new WorkflowError('AI_RESCUE_INVALID_RESULT', 'AI rescue ended without result.json.');
+    }
+    rescueResult = validateRescueResult(safeReadJson(incidentFiles.resultPath));
+  } catch (rescueError) {
+    const rescueFailure = {
+      attempted: true,
+      outcome: 'failed',
+      detail: sanitizeRescueText(rescueError.message, 800),
+      incident,
+      session_id: sessionId,
+      no_ai: noAi,
+      code: rescueError instanceof WorkflowError ? rescueError.code : 'UNEXPECTED_ERROR',
+    };
+    upsertRescueEvent(options.stateDir, incident, {
+      status: 'completed',
+      completed_at: nowIso(),
+      outcome: 'failed',
+      no_ai: noAi,
+      detail: rescueFailure.detail,
+    });
+    const notification = await maybeNotifyRescue(run, options, kind, rescueFailure, policy);
+    rescueFailure.notification = notification;
+    run.workflow.rescue = {
+      ...run.workflow.rescue,
+      status: 'failed',
+      ...rescueFailure,
+      finished_at: nowIso(),
+    };
+    writeJsonAtomic(path.join(run.runDir, 'workflow.json'), run.workflow);
+    upsertRescueEvent(options.stateDir, incident, {
+      notification,
+    });
+    return rescueFailure;
+  }
+  const completed = {
+    attempted: true,
+    ...rescueResult,
+    incident,
+    session_id: sessionId,
+    model: proof.model,
+    reasoning_effort: proof.reasoning_effort,
+    max_ai_credits: proof.max_ai_credits,
+  };
+  upsertRescueEvent(options.stateDir, incident, {
+    status: 'completed',
+    completed_at: nowIso(),
+    outcome: rescueResult.outcome,
+    no_ai: false,
+  });
+  completed.notification = await maybeNotifyRescue(run, options, kind, completed, policy);
+  run.workflow.rescue = {
+    status: rescueResult.outcome,
+    ...completed,
+    finished_at: nowIso(),
+  };
+  writeJsonAtomic(path.join(run.runDir, 'workflow.json'), run.workflow);
+  upsertRescueEvent(options.stateDir, incident, {
+    notification: completed.notification,
+  });
+  return completed;
 }
 
 function changedFilesFromStatus(raw) {
@@ -1724,6 +2450,8 @@ function initializeRun(options, id, resumed = null) {
         ...meta,
         pid: process.pid,
         child_pid: null,
+        finished_at: null,
+        status: 'running',
         resumed_at: nowIso(),
       },
     };
@@ -2030,7 +2758,16 @@ async function updateAntigravity(run) {
 async function dryRun(options) {
   const context = await inspectCliContext(options);
   const state = parseState(options.stateDir);
-  const completed = (state.completed_fingerprints || []).includes(context.quota.fingerprint);
+  const migration = migrateCompletedFallbackFingerprint(state, context.quota);
+  const completed = migration.migrated ||
+    (state.completed_fingerprints || []).includes(context.quota.fingerprint);
+  const warnings = [...context.warnings];
+  if (migration.migrated) {
+    warnings.push({
+      code: 'QUOTA_FINGERPRINT_SCHEDULE_MIGRATED',
+      detail: `The completed ${migration.previous} maps to ${migration.current} within the same weekly cycle.`,
+    });
+  }
   return {
     status: 'dry-run',
     would_run: !completed,
@@ -2047,12 +2784,353 @@ async function dryRun(options) {
     available_models: context.models.map(item => item.slug),
     quota_source: context.quota.source,
     quota_fingerprint: context.quota.fingerprint,
-    warnings: context.warnings,
+    warnings,
     update_will_run: !completed,
+    schedule_migration: migration.migrated ? migration : null,
   };
 }
 
+function simulationScript(target, body) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, body, 'utf8');
+}
+
+function createSimulationFixture(root) {
+  const workspace = path.join(root, 'workspace');
+  const tools = path.join(root, 'tools');
+  const stateFile = path.join(root, 'agy-version.json');
+  const failMarker = path.join(root, 'fail-verification.once');
+  const copilotHome = path.join(root, 'copilot-home');
+  const fakeAgy = path.join(tools, 'fake-agy.mjs');
+  const fakeCopilot = path.join(tools, 'fake-copilot.mjs');
+  const fakeNpm = path.join(tools, 'fake-npm.mjs');
+  const fakeVsce = path.join(workspace, 'node_modules', '@vscode', 'vsce', 'vsce');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.mkdirSync(tools, { recursive: true });
+  fs.mkdirSync(copilotHome, { recursive: true });
+  writeJsonAtomic(stateFile, { version: '1.6.3', update_count: 0 });
+  simulationScript(
+    fakeAgy,
+    [
+      "import fs from 'node:fs';",
+      `const statePath = ${JSON.stringify(stateFile)};`,
+      "const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));",
+      'const args = process.argv.slice(2);',
+      "if (args.includes('--version')) { console.log(state.version); process.exit(0); }",
+      "if (args[0] === 'update') {",
+      "  state.update_count += 1;",
+      "  state.version = '1.6.4';",
+      "  fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\\n', 'utf8');",
+      "  console.log('Updated Antigravity 1.6.3 -> 1.6.4');",
+      '  process.exit(0);',
+      '}',
+      "if (args[0] === 'models') {",
+      "  console.log('gemini-4-hydrogen-low\\tGemini Hydrogen (Low)');",
+      '  process.exit(0);',
+      '}',
+      "if (args[0] === 'usage') {",
+      "  console.log(JSON.stringify({cycle_start:'2026-12-18T00:15:00+08:00',reset_at:'2026-12-25T00:15:00+08:00'}));",
+      '  process.exit(0);',
+      '}',
+      "const modelIndex = args.indexOf('--model');",
+      "const model = modelIndex >= 0 ? args[modelIndex + 1] : 'gemini-4-hydrogen-low';",
+      "console.log(JSON.stringify({event:'init',conversation_id:'quota-update-simulation',init:{model,permission_mode:'default'}}));",
+      "console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',conversation_id:'quota-update-simulation',response:JSON.stringify({status:'ok',model,repo_changes:0}),usage:{input_tokens:12,output_tokens:8,thinking_tokens:4,total_tokens:24}}}));",
+      'process.exit(0);',
+    ].join('\n') + '\n',
+  );
+  simulationScript(
+    fakeCopilot,
+    [
+      "import fs from 'node:fs';",
+      "import path from 'node:path';",
+      'const args = process.argv.slice(2);',
+      "const valueAfter = flag => { const index = args.indexOf(flag); return index >= 0 ? args[index + 1] : ''; };",
+      "const sessionId = valueAfter('--session-id') || 'simulation-session';",
+      "const model = valueAfter('--model') || 'mai-code-2';",
+      "const effort = valueAfter('--reasoning-effort') || 'max';",
+      "const creditLimit = Number(valueAfter('--max-ai-credits') || 3000);",
+      "const copilotHome = process.env.COPILOT_HOME || path.join(process.env.USERPROFILE || '', '.copilot');",
+      "const sessionDir = path.join(copilotHome, 'session-state', sessionId);",
+      'fs.mkdirSync(sessionDir, { recursive: true });',
+      "fs.writeFileSync(path.join(sessionDir, 'argv.json'), JSON.stringify(args), 'utf8');",
+      "const events = [",
+      "  {type:'session.start',data:{sessionId,selectedModel:model,reasoningEffort:effort,sessionLimits:{maxAiCredits:creditLimit}}},",
+      "  {type:'session.usage_record',data:{usage:{model,reasoningEffort:effort,reasoningTokens:2,inputTokens:24,outputTokens:8}}}",
+      '];',
+      "fs.writeFileSync(path.join(sessionDir, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\\n') + '\\n', 'utf8');",
+      "const usagePath = valueAfter('--usage-output-file');",
+      "if (usagePath) fs.writeFileSync(usagePath, JSON.stringify({session_id:sessionId,model,reasoning_effort:effort,max_ai_credits:creditLimit}), 'utf8');",
+      "const incident = process.env.AGY_AI_RESCUE_INCIDENT;",
+      'if (incident) {',
+      "  fs.writeFileSync(path.join(incident, 'result.json'), JSON.stringify({outcome:'resolved',summary:'Simulated verification failure repaired and ready for independent resume.',actions:['verified update compatibility','cleared the one-shot test failure'],followup:''}, null, 2) + '\\n', 'utf8');",
+      "  if (process.env.AGY_SIMULATION_VERIFY_FAIL) fs.rmSync(process.env.AGY_SIMULATION_VERIFY_FAIL, {force:true});",
+      "  console.log(JSON.stringify({status:'ok',rescue:true,session_id:sessionId}));",
+      '  process.exit(0);',
+      '}',
+      "fs.appendFileSync(path.join(process.cwd(), 'adapter.txt'), `\\nMAI adaptation simulation ${model}/${effort}\\n`, 'utf8');",
+      "console.log(JSON.stringify({status:'ok',implementation:true,session_id:sessionId}));",
+      'process.exit(0);',
+    ].join('\n') + '\n',
+  );
+  simulationScript(
+    fakeNpm,
+    [
+      "import fs from 'node:fs';",
+      "const args = process.argv.slice(2);",
+      "if (args[0] === 'test' && process.env.AGY_SIMULATION_VERIFY_FAIL && fs.existsSync(process.env.AGY_SIMULATION_VERIFY_FAIL)) {",
+      "  console.error('injected verification failure');",
+      '  process.exit(1);',
+      '}',
+      "if (args[0] === 'test') console.log('simulation tests: pass');",
+      "if (args[0] === 'run' && args[1] === 'package') console.log('simulation package: pass');",
+      'process.exit(0);',
+    ].join('\n') + '\n',
+  );
+  simulationScript(
+    fakeVsce,
+    [
+      "console.log('simulation package contents: adapter.txt, package.json');",
+      'process.exit(0);',
+    ].join('\n') + '\n',
+  );
+  fs.writeFileSync(
+    path.join(workspace, 'package.json'),
+    JSON.stringify({ name: 'agy-quota-simulation', version: '1.0.0', private: true }, null, 2) + '\n',
+    'utf8',
+  );
+  fs.writeFileSync(path.join(workspace, 'adapter.txt'), 'base adapter\n', 'utf8');
+  fs.writeFileSync(path.join(workspace, 'README.md'), '# Simulation\n', 'utf8');
+  const git = args => {
+    const result = spawnSync('git', args, {
+      cwd: workspace,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (result.status !== 0) {
+      throw new WorkflowError('SIMULATION_SETUP_FAILED', (result.stderr || result.stdout).trim(), {
+        command: ['git', ...args].join(' '),
+      });
+    }
+  };
+  git(['init', '-q']);
+  git(['config', 'user.name', 'Simulation']);
+  git(['config', 'user.email', 'simulation@example.invalid']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'baseline']);
+  fs.writeFileSync(failMarker, 'fail verification once\n', 'utf8');
+  return {
+    workspace,
+    stateDir: path.join(root, 'state'),
+    runsDir: path.join(root, 'runs'),
+    copilotHome,
+    stateFile,
+    failMarker,
+    fakeAgy,
+    fakeCopilot,
+    fakeNpm,
+  };
+}
+
+async function simulateUpdate(options) {
+  if (options.injectFailure !== 'verification') {
+    throw new WorkflowError(
+      'INVALID_ARGUMENT',
+      `simulate-update currently supports --inject-failure verification, received ${options.injectFailure}.`,
+    );
+  }
+  const root = options.simulationDir
+    ? path.resolve(expandEnvPath(options.simulationDir))
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-update-simulation-'));
+  if (options.simulationDir && fs.existsSync(root)) {
+    throw new WorkflowError('SIMULATION_DIR_EXISTS', `Simulation directory must not exist: ${root}`);
+  }
+  fs.mkdirSync(root, { recursive: true });
+  const previousEnv = {
+    COPILOT_HOME: process.env.COPILOT_HOME,
+    AGY_SIMULATION_VERIFY_FAIL: process.env.AGY_SIMULATION_VERIFY_FAIL,
+  };
+  let finalResult = null;
+  try {
+    const fixture = createSimulationFixture(root);
+    process.env.COPILOT_HOME = fixture.copilotHome;
+    process.env.AGY_SIMULATION_VERIFY_FAIL = fixture.failMarker;
+    const runId = `quota-update-simulation-${Date.now()}`;
+    const common = {
+      subcommand: 'run',
+      cwd: fixture.workspace,
+      stateDir: fixture.stateDir,
+      runsDir: fixture.runsDir,
+      cliPath: fixture.fakeAgy,
+      runnerPath: expandEnvPath(options.runnerPath || DEFAULT_RUNNER_PATH),
+      copilotPath: fixture.fakeCopilot,
+      npmPath: fixture.fakeNpm,
+      verifyCwd: fixture.workspace,
+      modelPolicyPath: expandEnvPath(options.modelPolicyPath || DEFAULT_MODEL_POLICY_PATH),
+      rescuePolicyPath: expandEnvPath(options.rescuePolicyPath || DEFAULT_RESCUE_POLICY_PATH),
+      model: '',
+      resetDay: DEFAULT_RESET_DAY,
+      resetTime: '00:15',
+      taskName: options.taskName,
+      smokeRunDir: '',
+      maiProof: '',
+      runId,
+      resume: '',
+      reason: '',
+      force: false,
+      release: false,
+      allowDirty: false,
+      quiet: true,
+      json: true,
+      dryRun: false,
+      noAiRescue: false,
+    };
+    const preflight = await dryRun(common);
+    let restartRequired = null;
+    try {
+      await runWorkflow({ ...common });
+    } catch (error) {
+      if (!(error instanceof WorkflowError) || error.code !== 'RESCUE_RESTART_REQUIRED') {
+        throw error;
+      }
+      restartRequired = error.data;
+    }
+    if (!restartRequired?.pending_resume?.run_id) {
+      throw new WorkflowError('SIMULATION_RESCUE_NOT_EXERCISED', 'The simulated fault did not request an AI-rescue resume.');
+    }
+    const resumed = await runWorkflow({ ...common, runId: '', resume: '' });
+    const duplicate = await runWorkflow({
+      ...common,
+      runId: `${runId}-duplicate`,
+      resume: '',
+    });
+    const workflow = safeReadJson(path.join(fixture.runsDir, runId, 'workflow.json'));
+    const state = parseState(fixture.stateDir);
+    const simulatedAgyState = safeReadJson(fixture.stateFile);
+    if (
+      workflow.stages.update?.before_version !== '1.6.3' ||
+      workflow.stages.update?.after_version !== '1.6.4'
+    ) {
+      throw new WorkflowError('SIMULATION_UPDATE_NOT_OBSERVED', 'The simulated update transition was not captured.');
+    }
+    if (workflow.rescue?.outcome !== 'resolved') {
+      throw new WorkflowError('SIMULATION_RESCUE_FAILED', 'AI rescue was not independently resolved.');
+    }
+    if (resumed.status !== 'ok' || duplicate.status !== 'skipped_duplicate') {
+      throw new WorkflowError('SIMULATION_RESUME_FAILED', 'Resume or duplicate suppression did not complete as expected.', {
+        resumed_status: resumed.status,
+        duplicate_status: duplicate.status,
+      });
+    }
+    const maiSessionDir = path.join(
+      fixture.copilotHome,
+      'session-state',
+      workflow.stages.mai_code.session_id,
+    );
+    const maiArgs = safeReadJson(path.join(maiSessionDir, 'argv.json'));
+    if (!Array.isArray(maiArgs) || maiArgs.includes('--trust-folder')) {
+      throw new WorkflowError(
+        'SIMULATION_MAI_ARGUMENTS_INVALID',
+        'MAI simulation used an unsupported trust-folder/session-id combination.',
+      );
+    }
+    const rescueSessionDir = path.join(
+      fixture.copilotHome,
+      'session-state',
+      workflow.rescue.session_id,
+    );
+    const rescueArgs = safeReadJson(path.join(rescueSessionDir, 'argv.json'));
+    const addDirIndex = Array.isArray(rescueArgs) ? rescueArgs.indexOf('--add-dir') : -1;
+    if (
+      addDirIndex < 0 ||
+      path.resolve(rescueArgs[addDirIndex + 1] || '') !== path.resolve(workflow.rescue.incident)
+    ) {
+      throw new WorkflowError(
+        'SIMULATION_RESCUE_ARGUMENTS_INVALID',
+        'AI rescue did not authorize its exact incident directory.',
+      );
+    }
+    finalResult = {
+      status: 'ok',
+      simulation: 'antigravity-update-with-ai-rescue',
+      preflight_status: preflight.status,
+      run_id: runId,
+      update: {
+        before_version: workflow.stages.update.before_version,
+        after_version: workflow.stages.update.after_version,
+        changed: workflow.stages.update.before_version !== workflow.stages.update.after_version,
+        update_count: simulatedAgyState.update_count,
+      },
+      smoke: {
+        status: workflow.stages.gemini_smoke.status,
+        model: workflow.stages.gemini_smoke.model,
+      },
+      mai: {
+        status: workflow.stages.mai_code.status,
+        model: workflow.stages.mai_code.model,
+        effort: workflow.stages.mai_code.reasoning_effort,
+        max_ai_credits: workflow.stages.mai_code.max_ai_credits,
+        session_id: workflow.stages.mai_code.session_id,
+        arguments_verified: true,
+      },
+      ai_rescue: {
+        exercised: true,
+        outcome: workflow.rescue.outcome,
+        session_id: workflow.rescue.session_id,
+        max_ai_credits: workflow.rescue.max_ai_credits,
+        incident_directory_verified: true,
+        incident: options.keepSimulation ? workflow.rescue.incident : null,
+      },
+      resume: {
+        status: resumed.status,
+        run_id: resumed.run_id,
+      },
+      duplicate: {
+        status: duplicate.status,
+        run_id: duplicate.run_id,
+      },
+      verification: workflow.stages.verification,
+      reset_day: DEFAULT_RESET_DAY,
+      state: {
+        pending_resume: state.pending_resume,
+        completed_fingerprints: state.completed_fingerprints?.length || 0,
+        rescue_events: state.rescue_events?.length || 0,
+      },
+      simulation_root: options.keepSimulation ? root : null,
+      cleaned: !options.keepSimulation,
+    };
+    return finalResult;
+  } finally {
+    if (previousEnv.COPILOT_HOME === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousEnv.COPILOT_HOME;
+    }
+    if (previousEnv.AGY_SIMULATION_VERIFY_FAIL === undefined) {
+      delete process.env.AGY_SIMULATION_VERIFY_FAIL;
+    } else {
+      process.env.AGY_SIMULATION_VERIFY_FAIL = previousEnv.AGY_SIMULATION_VERIFY_FAIL;
+    }
+    if (!options.keepSimulation && fs.existsSync(root)) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
+
 async function runWorkflow(options) {
+  if (!options.resume?.trim() && !options.runId?.trim()) {
+    const pendingState = parseState(options.stateDir);
+    const pending = pendingState.pending_resume;
+    if (pending?.run_id && isValidRunId(pending.run_id)) {
+      const pendingMetaPath = path.join(options.runsDir, pending.run_id, 'run_meta.json');
+      if (isRegularFile(pendingMetaPath)) {
+        const pendingMeta = safeReadJson(pendingMetaPath);
+        if (path.resolve(pendingMeta.cwd || '') === path.resolve(options.cwd)) {
+          options.resume = pending.run_id;
+        }
+      }
+    }
+  }
   const resumedRunId = options.resume?.trim() || '';
   const requestedRunId = resumedRunId || options.runId?.trim() || makeRunId();
   if (!isValidRunId(requestedRunId)) {
@@ -2108,12 +3186,42 @@ async function runWorkflow(options) {
       });
     }
     const state = parseState(options.stateDir);
+    const migration = migrateCompletedFallbackFingerprint(state, run.context.quota);
+    if (migration.migrated) {
+      const warning = {
+        code: 'QUOTA_FINGERPRINT_SCHEDULE_MIGRATED',
+        detail: `Mapped the previously completed ${migration.previous} to ${migration.current} within the same weekly cycle.`,
+      };
+      if (!run.warnings.some(item => item.code === warning.code)) {
+        run.warnings.push(warning);
+        run.workflow.warnings = run.warnings;
+      }
+      const updatedState = rememberState(options.stateDir, {
+        completed_fingerprints: migration.completed_fingerprints,
+        last_completed_fingerprint: migration.current,
+        schedule_migrations: [
+          ...((state.schedule_migrations || []).slice(-19)),
+          {
+            from: migration.previous,
+            to: migration.current,
+            migrated_at: nowIso(),
+          },
+        ],
+      });
+      Object.assign(state, updatedState);
+    } else if (migration.adopt_completed) {
+      Object.assign(state, rememberState(options.stateDir, {
+        last_completed_fingerprint: migration.current,
+      }));
+    }
     const completedFingerprints = Array.isArray(state.completed_fingerprints) ? state.completed_fingerprints : [];
     if (!options.force && completedFingerprints.includes(run.context.quota.fingerprint)) {
       finishRun(run, 'skipped_duplicate', 'This quota fingerprint was already completed.', {
         duplicate: true,
       });
+      const pendingMatches = state.pending_resume?.run_id === run.id;
       rememberState(options.stateDir, {
+        ...(pendingMatches ? { pending_resume: null } : {}),
         last_run: { run_id: run.id, status: 'skipped_duplicate', finished_at: nowIso() },
       });
       return makeSummary(run, { duplicate: true });
@@ -2203,6 +3311,7 @@ async function runWorkflow(options) {
     rememberState(options.stateDir, {
       completed_fingerprints: refreshed.slice(-52),
       last_completed_fingerprint: run.context.quota.fingerprint,
+      pending_resume: null,
       last_run: {
         run_id: run.id,
         status: finalStatus,
@@ -2219,6 +3328,87 @@ async function runWorkflow(options) {
       run.workflow.error = { code, detail: error.message, data: error.data || null };
       if (run.context) {
         run.workflow.context = run.context;
+      }
+      const failed = lastFailedStage(run);
+      if (failed && status === 'error') {
+        const rescue = await runAiRescue(run, options, failed.stage, error).catch(rescueError => ({
+          attempted: true,
+          outcome: 'failed',
+          detail: sanitizeRescueText(rescueError.message, 800),
+          no_ai: true,
+        }));
+        if (rescue.code === 'CANCELLED') {
+          run.workflow.status = 'cancelled';
+          run.workflow.error = {
+            code: 'CANCELLED',
+            detail: rescue.detail || 'AI rescue was cancelled.',
+          };
+          finishRun(run, 'cancelled', run.workflow.error.detail, {
+            code: 'CANCELLED',
+            rescue,
+          });
+          rememberState(options.stateDir, {
+            last_run: { run_id: run.id, status: 'cancelled', code: 'CANCELLED', finished_at: nowIso() },
+          });
+          throw new WorkflowError('CANCELLED', run.workflow.error.detail, { rescue });
+        }
+        if (rescue.outcome === 'resolved' || rescue.outcome === 'not_needed') {
+          if (failed.stage === 'mai_code') {
+            stageResult(run, 'mai_code', {
+              source: 'ai-rescue',
+              session_id: rescue.session_id,
+              model: rescue.model || MAI_MODEL,
+              reasoning_effort: rescue.reasoning_effort || MAI_EFFORT,
+              max_ai_credits: rescue.max_ai_credits || MAI_RESCUE_CREDIT_LIMIT,
+            });
+          }
+          if (failed.stage === 'verification' && run.workflow.stages.changes) {
+            delete run.workflow.stages.changes;
+            run.changesSummary = null;
+          }
+          run.workflow.status = 'rescue_pending_resume';
+          run.workflow.error = {
+            code: 'RESCUE_RESTART_REQUIRED',
+            detail: error.message,
+            original_code: code,
+          };
+          writeJsonAtomic(path.join(run.runDir, 'workflow.json'), run.workflow);
+          const pendingResume = {
+            run_id: run.id,
+            cwd: run.cwd,
+            incident: rescue.incident || null,
+            stage: failed.stage,
+            original_code: code,
+            requested_at: nowIso(),
+          };
+          rememberState(options.stateDir, {
+            pending_resume: pendingResume,
+            last_run: {
+              run_id: run.id,
+              status: 'rescue_pending_resume',
+              code,
+              finished_at: nowIso(),
+            },
+          });
+          finishRun(run, 'rescue_pending_resume', error.message, {
+            code: 'RESCUE_RESTART_REQUIRED',
+            original_code: code,
+            rescue,
+            pending_resume: pendingResume,
+          });
+          throw new WorkflowError(
+            'RESCUE_RESTART_REQUIRED',
+            `AI rescue completed with ${rescue.outcome}; the same run must be independently resumed.`,
+            {
+              run_id: run.id,
+              pending_resume: pendingResume,
+              rescue,
+            },
+          );
+        }
+        if (rescue.attempted || rescue.outcome === 'blocked') {
+          run.workflow.error.rescue = rescue;
+        }
       }
       finishRun(run, status, error.message, { code, data: error.data || null });
       rememberState(options.stateDir, {
@@ -2366,7 +3556,8 @@ export function buildHiddenLauncherVbs(nodePath, args) {
   for (const arg of args) {
     pieces.push(`command = command & " " & Chr(34) & ${vbsString(arg)} & Chr(34)`);
   }
-  pieces.push('shell.Run command, 0, False');
+  pieces.push('exitCode = shell.Run(command, 0, True)');
+  pieces.push('WScript.Quit exitCode');
   return `${pieces.join('\r\n')}\r\n`;
 }
 
@@ -2420,6 +3611,8 @@ async function installTask(options, repair = false) {
     options.runsDir,
     '--model-policy',
     expandEnvPath(options.modelPolicyPath || DEFAULT_MODEL_POLICY_PATH),
+    '--rescue-policy',
+    expandEnvPath(options.rescuePolicyPath || DEFAULT_RESCUE_POLICY_PATH),
     '--reset-day',
     options.resetDay,
     '--reset-time',
@@ -2433,15 +3626,21 @@ async function installTask(options, repair = false) {
   if (options.copilotPath) {
     launchArgs.push('--copilot-path', expandEnvPath(options.copilotPath));
   }
+  if (options.rescueNotifierPath) {
+    launchArgs.push('--rescue-notifier', expandEnvPath(options.rescueNotifierPath));
+  }
+  if (options.pythonPath) {
+    launchArgs.push('--python-path', expandEnvPath(options.pythonPath));
+  }
   const startBoundary = makeWeeklyStartBoundary(day, time);
-  const wscriptPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+  const scriptHostPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cscript.exe');
   const taskXml = buildTaskXml({
     taskName,
     userSid,
     startBoundary,
     weekday: day,
-    commandPath: wscriptPath,
-    taskArguments: `"${launcherPath}"`,
+    commandPath: scriptHostPath,
+    taskArguments: `//nologo //B "${launcherPath}"`,
   });
   const xmlPath = path.join(launcherDir, 'quota-reset-task.xml');
   if (options.dryRun) {
@@ -2539,6 +3738,8 @@ async function queryStatus(options) {
     active: lock && isProcessAlive(lock.pid) ? lock : null,
     stale_lock: Boolean(lock && !isProcessAlive(lock.pid)),
     last_run: state.last_run || null,
+    pending_resume: state.pending_resume || null,
+    recent_rescue_events: (state.rescue_events || []).slice(-10),
     completed_fingerprints: state.completed_fingerprints || [],
     task,
   };
@@ -2583,18 +3784,25 @@ function parseArgs(argv) {
     npmPath: '',
     verifyCwd: '',
     modelPolicyPath: DEFAULT_MODEL_POLICY_PATH,
+    rescuePolicyPath: DEFAULT_RESCUE_POLICY_PATH,
+    rescueNotifierPath: '',
+    pythonPath: '',
     model: '',
-    resetDay: 'MON',
+    resetDay: DEFAULT_RESET_DAY,
     resetTime: '00:15',
     taskName: TASK_NAME_DEFAULT,
     smokeRunDir: '',
     maiProof: '',
+    simulationDir: '',
+    injectFailure: 'verification',
     runId: '',
     resume: '',
     reason: '',
     force: false,
     release: false,
     allowDirty: false,
+    noAiRescue: false,
+    keepSimulation: false,
     quiet: false,
     json: false,
     dryRun: false,
@@ -2609,12 +3817,17 @@ function parseArgs(argv) {
     '--npm-path',
     '--verify-cwd',
     '--model-policy',
+    '--rescue-policy',
+    '--rescue-notifier',
+    '--python-path',
     '--model',
     '--reset-day',
     '--reset-time',
     '--task-name',
     '--smoke-run-dir',
     '--mai-proof',
+    '--simulation-dir',
+    '--inject-failure',
     '--run-id',
     '--resume',
     '--reason',
@@ -2640,12 +3853,17 @@ function parseArgs(argv) {
         '--npm-path': 'npmPath',
         '--verify-cwd': 'verifyCwd',
         '--model-policy': 'modelPolicyPath',
+        '--rescue-policy': 'rescuePolicyPath',
+        '--rescue-notifier': 'rescueNotifierPath',
+        '--python-path': 'pythonPath',
         '--model': 'model',
         '--reset-day': 'resetDay',
         '--reset-time': 'resetTime',
         '--task-name': 'taskName',
         '--smoke-run-dir': 'smokeRunDir',
         '--mai-proof': 'maiProof',
+        '--simulation-dir': 'simulationDir',
+        '--inject-failure': 'injectFailure',
         '--run-id': 'runId',
         '--resume': 'resume',
         '--reason': 'reason',
@@ -2662,6 +3880,12 @@ function parseArgs(argv) {
         break;
       case '--allow-dirty':
         options.allowDirty = true;
+        break;
+      case '--no-ai-rescue':
+        options.noAiRescue = true;
+        break;
+      case '--keep-simulation':
+        options.keepSimulation = true;
         break;
       case '--quiet':
         options.quiet = true;
@@ -2691,6 +3915,7 @@ function printHelp() {
     'Usage: node agy-quota-cycle.mjs <command> [options]',
     '',
     'Commands:',
+    '  simulate-update  Exercise update -> smoke -> MAI -> injected failure -> AI rescue -> resume -> dedupe in an isolated temp repo.',
     '  dry-run          Probe update/model/quota metadata and show whether this fingerprint would run.',
     '  run              Execute update -> Gemini smoke -> MAI Code 2 max -> verification -> optional release.',
     '  status           Show persistent state, active lock, and managed Task Scheduler status.',
@@ -2701,12 +3926,14 @@ function printHelp() {
     '  verify-mai       Verify an exact Copilot session --run-id as MAI Code 2 max (read-only).',
     '',
     'Common options: --cwd <dir> --state-dir <dir> --runs-dir <dir> --cli-path <path>',
-    '                --model-policy <json> --model <exact-slug> --reset-day MON --reset-time 00:15',
+    '                    --model-policy <json> --rescue-policy <json> --rescue-notifier <py> --model <exact-slug>',
+    '                --reset-day FRI --reset-time 00:15',
     '                --task-name <name> --json --quiet',
     'Run options:    --runner-path <path> --copilot-path <path> --npm-path <path>',
     '                --verify-cwd <candidate-tree>',
     '                --smoke-run-dir <exact-dir> --mai-proof <json> --force --release',
-    '                --allow-dirty --run-id <id> --resume <id>',
+    '                --allow-dirty --no-ai-rescue --run-id <id> --resume <id>',
+    'Simulation:     --simulation-dir <new-dir> --keep-simulation --inject-failure verification',
     'Cancel:         cancel --run-id <exact-id> [--reason <text>]',
     'Task options:   --dry-run',
     '',
@@ -2738,6 +3965,9 @@ export async function main(argv = process.argv.slice(2)) {
     switch (options.subcommand) {
       case 'dry-run':
         result = await dryRun(options);
+        break;
+      case 'simulate-update':
+        result = await simulateUpdate(options);
         break;
       case 'run':
         result = await runWorkflow(options);
