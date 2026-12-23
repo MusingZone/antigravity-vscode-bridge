@@ -3,6 +3,14 @@
 All notable changes to **Antigravity Bridge (`MusingZone.antigravity-vscode-bridge`)** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.4] - 2026-12-24
+
+### Fixed
+- Quote the Node.js executable in the hidden Windows Task Scheduler launcher, so installs under paths such as `C:\Program Files\nodejs` launch the quota-reset workflow instead of leaving `wscript.exe` running without a child process.
+
+### 简体中文摘要
+- 修复 Windows 计划任务隐藏启动器未引用带空格的 Node.js 路径；现在可正确启动额度重置工作流，不再留下无子进程的 `wscript.exe`。
+
 ## [0.5.3] - 2026-12-24
 
 ### Added

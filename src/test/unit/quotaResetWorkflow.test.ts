@@ -179,6 +179,7 @@ describe('quota reset workflow policy and evidence', () => {
   it('builds a hidden, retrying, single-instance scheduled task definition', async () => {
     const module = await importModule(pathToFileURL(WORKFLOW_SCRIPT).href) as {
       buildTaskXml: (options: Record<string, unknown>) => string;
+      buildHiddenLauncherVbs: (nodePath: string, args: string[]) => string;
     };
     const xml = module.buildTaskXml({
       taskName: 'Antigravity Bridge\\Quota Reset Adaptation',
@@ -194,6 +195,18 @@ describe('quota reset workflow policy and evidence', () => {
     assert.match(xml, /<RunOnlyIfNetworkAvailable>true<\/RunOnlyIfNetworkAvailable>/);
     assert.match(xml, /<StartWhenAvailable>true<\/StartWhenAvailable>/);
     assert.match(xml, /wscript\.exe/);
+
+    const launcher = module.buildHiddenLauncherVbs('C:\\Program Files\\nodejs\\node.exe', [
+      'C:\\repo\\skills\\gemini\\scripts\\agy-quota-cycle.mjs',
+      'run',
+      '--cwd',
+      'C:\\repo with spaces',
+    ]);
+    assert.match(
+      launcher,
+      /command = Chr\(34\) & "C:\\Program Files\\nodejs\\node\.exe" & Chr\(34\)/,
+    );
+    assert.match(launcher, /shell\.Run command, 0, False/);
   });
 
   it('allows the VS Code cancel gate to identify the exact workflow PID', () => {

@@ -2357,11 +2357,11 @@ export function buildTaskXml({
   ].join('\n');
 }
 
-function hiddenLauncherVbs(nodePath, args) {
+export function buildHiddenLauncherVbs(nodePath, args) {
   const pieces = [
     'Set shell = CreateObject("WScript.Shell")',
     'Dim command',
-    `command = ${vbsString(nodePath)}`,
+    `command = Chr(34) & ${vbsString(nodePath)} & Chr(34)`,
   ];
   for (const arg of args) {
     pieces.push(`command = command & " " & Chr(34) & ${vbsString(arg)} & Chr(34)`);
@@ -2458,7 +2458,7 @@ async function installTask(options, repair = false) {
     };
   }
   fs.mkdirSync(launcherDir, { recursive: true });
-  writeText(launcherPath, hiddenLauncherVbs(nodePath, launchArgs));
+  writeText(launcherPath, buildHiddenLauncherVbs(nodePath, launchArgs));
   fs.writeFileSync(xmlPath, `\uFEFF${taskXml}`, { encoding: 'utf16le' });
   const createArgs = ['/Create', '/TN', taskName, '/XML', xmlPath];
   if (repair && existing.exists) {
